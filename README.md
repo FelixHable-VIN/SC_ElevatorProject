@@ -21,6 +21,7 @@ and nothing can be injected or observed until the harness is in place.
 | `ec/equipment.py` | The EC software boundary: commands out, signals in |
 | `ec/simulator.py` | Simulated equipment plus the fault-injection interface |
 | `ec/recorder.py` | Timestamped trace of everything crossing the boundary |
+| `ec/render.py` | Read-only ASCII view of the building, for debugging |
 
 ### Two rules that must not be broken
 
@@ -46,6 +47,16 @@ Group 1.
 python3 -m unittest discover -s tests -t .      # run all tests
 python3 -m unittest tests.test_simulator -v     # one module, verbose
 python3 demo.py                                 # printed example trace
+```
+
+The text view is a debugging aid, never a component of the EC. It reads
+`simulator.status(...)`, issues no commands and never touches the clock:
+
+```python
+from ec.render import render, render_line, watch
+print(render(simulator, compact=True))   # grid of the whole building
+print(render_line(simulator))            # one line, for long runs
+watch(simulator, seconds=20, step=1.0)   # one line per simulated second
 ```
 
 No third-party dependencies. Python 3.10 or newer.

@@ -160,6 +160,7 @@ class EquipmentSimulator(ElevatorEquipment):
             floor=cab.floor if cab.valid[SignalName.FLOOR_POSITION] else None,
             floor_valid=cab.valid[SignalName.FLOOR_POSITION],
             motion=cab.motion,
+            direction=cab.direction,
             stopped_valid=cab.valid[SignalName.STOPPED_STATUS],
             in_door_zone=cab.in_door_zone,
             door_state=cab.door_state,
