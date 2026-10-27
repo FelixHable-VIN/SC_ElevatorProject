@@ -139,6 +139,7 @@ class CabStatus:
     floor: Optional[int]
     floor_valid: bool
     motion: MotionState
+    direction: Direction
     stopped_valid: bool
     in_door_zone: bool
     door_state: DoorState
