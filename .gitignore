@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+.DS_Store
+*.csv
+!tests/data/*.csv
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
