@@ -84,6 +84,7 @@ class Config:
     DOOR_MINIMUM_OPEN_TIME: float = 3.0                       # F-DR-05
     OBSTRUCTION_TIME_LIMIT: float = 20.0                      # F-DR-07
     DOOR_OPERATION_TIMEOUT: float = 10.0                      # DEC-17
+    NUDGING_SUPPORTED: bool = True                            # F-DR-08, DEC-09
 
     # --- modes / faults ---
     HOLD_TIMEOUT: float = 900.0                               # F-MOD-18
