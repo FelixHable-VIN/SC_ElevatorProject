@@ -22,6 +22,7 @@ and nothing can be injected or observed until the harness is in place.
 | `ec/simulator.py` | Simulated equipment plus the fault-injection interface |
 | `ec/recorder.py` | Timestamped trace of everything crossing the boundary |
 | `ec/render.py` | Read-only ASCII view of the building, for debugging |
+| `ec/doors.py` | Door state machine, F-DR-01 … F-DR-11 (stage 2) |
 
 ### Two rules that must not be broken
 
@@ -73,7 +74,7 @@ No third-party dependencies. Python 3.10 or newer.
 ## Planned stages
 
 1. **Walking skeleton — done**: clock, equipment interface, simulator
-2. Door state machine (F-DR-01 … F-DR-11)
+2. **Door state machine — done** (F-DR-01 … F-DR-11, F-FLT-02)
 3. Single cab in AUTO (F-CAB-01 … F-CAB-19)
 4. Safety interlocks (N-SAF-01 … N-SAF-09)
 5. Group dispatching without rush hour (F-DSP-01 … F-DSP-15, 23–25)

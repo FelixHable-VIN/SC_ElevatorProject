@@ -15,6 +15,7 @@ on ``equipment.ElevatorEquipment`` and ``equipment.EquipmentObserver``.
 
 from .clock import SimulationClock
 from .config import Config, ConfigurationError
+from .doors import DoorController
 from .equipment import ElevatorEquipment, EquipmentObserver
 from .recorder import Recorder, TraceEntry
 from .signals import (
@@ -37,6 +38,7 @@ __all__ = [
     "SimulationClock",
     "Config",
     "ConfigurationError",
+    "DoorController",
     "ElevatorEquipment",
     "EquipmentObserver",
     "EquipmentSimulator",

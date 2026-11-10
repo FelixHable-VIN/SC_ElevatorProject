@@ -60,3 +60,31 @@ N-PERF-05 (Vital) fixes an outcome (average wait ≤ 35 s) while F-DSP-04
 ignored — acknowledged in the design note of 3.2.2.2).
 
 *Question:* if the simulation misses the target, which requirement gives way?
+
+## 7. Obstruction while the doors are fully open
+
+F-DR-06 specifies the reaction to an obstruction *during closing* only.
+For an obstruction while the doors are already fully open, the only
+guidance is the Figure 5 transition table (Section 5.2), whose cell for
+the Open state reads "Open (timer restarted **or** held)" — two
+different behaviours in one cell.
+
+*Our decision:* PERIOD TIME is **held** while the doorway is obstructed
+and **restarted** when it clears, so the doors do not close the instant
+the obstruction is removed. Implemented in `ec/doors.py`; verified by
+`test_decision_a_obstruction_while_open_holds_period_time`.
+
+## 8. A new obstruction during nudging
+
+F-DR-08 states that a new obstruction during nudging "stops the doors".
+The Figure 5 transition table instead gives Nudging → **Opening**.
+Stopping and reopening are different outcomes.
+
+*Our decision:* follow Figure 5 and **reopen**. Merely stopping would
+leave a half-closed door with no requirement that reopens it.
+Implemented in `ec/doors.py`; verified by
+`test_decision_b_new_obstruction_during_nudging_reopens`.
+
+A related gap: F-DR-03 ("holding the button") and F-DR-08 both depend on
+press/release semantics that the button interface of Table 4 does not
+define — see item 5 of the review report.
