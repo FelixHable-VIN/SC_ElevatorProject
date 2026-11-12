@@ -454,3 +454,158 @@ The long-wait staff alert after LONG WAIT TIME (N-PERF-07) is the
 escalation. Verified by
 `test_decision_q26_service_unavailable_is_reported_once` and
 `test_f_flt_03_faulted_only_cab_requests_stay_pending`.
+
+---
+
+# WP-2 Safety guard, faults, sensors (N-SAF-01 … N-SAF-09, F-FLT-01 … F-FLT-09, F-SEN-01 … F-SEN-05)
+
+Raised while building `ec/safety.py`. Every "Our decision" below is
+implemented and verified by the test named next to it in
+`tests/test_safety.py`. Design note: `docs/wp2-safety.md`.
+
+## 27. Who holds the fault and sensor latches (Table 3.5, F-FLT-06)
+
+Table 3.5 puts Emergency Stop and "sensor, door or stopping fault" in
+rank 1, which the build plan gives to `conditions.py` (WP-5). F-FLT and
+F-SEN give the same conditions to the safety guard (WP-2). Two modules
+holding the same latch would disagree sooner or later.
+
+*Our decision:* `ec/safety.py` holds every latch for Emergency Stop,
+equipment, door and stopping faults and sensor failures, and is the only
+place a staff reset clears them. `conditions.py` reads them through
+`is_available()` and `latched()`, and adds its own movement-inhibiting
+conditions through the `inhibitor` hook, so a move is refused when either
+module says no. Overload is not latched (it ends when the load drops,
+F-OVL); it stays with `conditions.py`, and the guard only refuses to move
+an overloaded cab (N-SAF-01). Verified by
+`test_decision_q27_conditions_module_can_add_an_inhibitor` and
+`test_n_saf_07_clearing_overload_keeps_sensor_fault`.
+
+## 28. "Contradictory safety-signal combination" is not listed (F-SEN-01)
+
+F-SEN-01's acceptance criterion says "inject contradictory door
+confirmations", but the SRS never says which combinations are
+contradictory.
+
+*Our decision:* contradictory are (a) a cab moving or levelling while the
+door signals are valid but not "closed and locked", (b) "doors fully
+open" reported while the cab is moving, (c) door lock reported valid with
+no door state. Explicitly invalid are a floor position flagged valid but
+missing or outside B1–24, and a load flagged valid but negative. Each is
+latched as a sensor fault. Verified by
+`test_f_sen_01_contradictory_door_confirmations_are_sensor_fault` and
+`test_decision_q28_floor_outside_building_is_invalid`.
+
+*Question:* is this the list Group 1 intended, and is anything missing?
+
+## 29. When SENSOR SIGNAL TIMEOUT starts counting (F-SEN-01, N-SAF-08, DEC-18)
+
+DEC-18 makes a periodic signal not refreshed within 0.5 s a sensor fault,
+but does not say what applies before the first report after start, or
+whether a report at exactly 0.5 s is in time.
+
+*Our decision:* the timeout runs from the latest status report. Before the
+first report the cab is unknown: unavailable and unable to move
+(N-SAF-08), but not faulted. A report at exactly 0.5 s counts as
+"within". Verified by
+`test_f_sen_01_withheld_update_beyond_timeout_is_sensor_fault`,
+`test_decision_q29_no_timeout_before_first_report` and
+`test_decision_q29_update_exactly_at_timeout_is_in_time`.
+
+## 30. Key-only reset and all-cabs reset (F-FLT-08 against DEC-20)
+
+F-FLT-08 rejects a reset "with the key only", but the staff reset signal
+has no field that says so. DEC-20 lets a reset apply to all cabs, while
+F-FLT-08 returns a repaired cab only through a reset made at that cab.
+
+*Our decision:* the staff reset signal implies the key (N-SEC-01); its
+credential is the staff card. An empty credential, or one that
+`access.is_staff()` rejects, is a key-only reset: rejected and recorded.
+An all-cabs reset is recorded but clears no cab fault; we read it as the
+system-level reset of F-FIR-08 / F-PWR-08, which is outside WP-2.
+Verified by `test_f_flt_08_reset_with_key_only_is_rejected_and_recorded`,
+`test_decision_q30_resident_card_cannot_reset` and
+`test_decision_q30_all_cabs_reset_does_not_clear_cab_faults`.
+
+## 31. "Power is sufficient" is not defined (N-SAF-01)
+
+N-SAF-01 requires sufficient power for every move, but no requirement
+defines "sufficient". Power-failure handling (F-PWR) is outside our scope
+(build plan, section 07).
+
+*Our decision:* power is sufficient while main power is present, or once
+the Electricity System reports backup power on. Limiting backup travel
+to BACKUP CAB LIMIT belongs to F-PWR and is not implemented. Verified by
+`test_n_saf_01_no_move_when_power_insufficient` and
+`test_decision_q31_backup_power_counts_as_sufficient`.
+
+## 32. When a door timeout's "initiating condition" has cleared (F-FLT-06, F-FLT-02)
+
+F-FLT-06 releases a latch only once its initiating condition has cleared.
+For a fault the equipment reports, that is visible: the fault flag goes
+away. For a door fault the EC detected itself (no confirmation within
+DOOR OPERATION TIMEOUT), nothing signals that the doors are repaired.
+
+*Our decision:* an EC-detected door fault counts as cleared while the
+equipment reports no door fault, so the staff reset can clear it. The
+F-FLT-09 door cycle is the real proof: if the doors still fail, the fault
+latches again. Verified by
+`test_decision_q32_ec_detected_door_fault_cleared_by_reset` and
+`test_f_flt_09_failed_cycle_latches_door_fault_again`.
+
+## 33. The Door Way Sensor has no validity signal (F-SEN-03, DEC-21)
+
+F-SEN-03 reacts to an invalid Door Way Sensor and DEC-21 says the
+equipment reports signal validity, but our interface carried validity
+only for floor position, stopped status, door lock and load.
+
+*Our decision:* `DOORWAY` was added to `SignalName`, and the simulator
+reports its validity in every status report. This is the only change to
+the shared interface. An invalid Door Way Sensor latches a sensor fault,
+closing is refused, and at a landing the doors reopen. Verified by
+`test_f_sen_03_invalid_doorway_sensor_during_closing_reopens`.
+
+## 34. Opening the doors after a fault, and "empty" (F-FLT-05, UC-11, F-FLT-09)
+
+F-FLT-05 only *permits* opening after a fault; UC-11 step 5 says the EC
+*opens* the doors when the cab is stopped in a door zone. F-FLT-09 runs a
+door cycle "with the cab empty" without a threshold.
+
+*Our decision:* we follow UC-11. When a cab latches a condition while
+stopped at a landing with valid door signals, the doors open once so
+passengers can leave; not after a door fault, where automatic door
+operation has ceased (F-FLT-02). "Empty" means below EMPTY LOAD
+THRESHOLD (15 kg), as in F-CAB-09; the cycle waits until the cab is empty
+and at a landing. Verified by
+`test_f_flt_05_fault_at_landing_opens_doors` and
+`test_f_flt_09_cycle_waits_until_cab_is_empty`.
+
+## 35. "Simultaneous" commands at a momentary interface (N-SAF-03, N-SAF-04)
+
+Our boundary has momentary commands (`move_up`, `open_doors`, …), not
+outputs that stay on, so "simultaneous" needs a meaning.
+
+*Our decision:* a direction stays active from the move command until a
+confirmed stop; a move the other way is refused until then (N-SAF-05). A
+door command stays active until its end state is confirmed. A close is
+refused while an open is in progress; an open may replace a close,
+because reopening is the safe direction (F-DR-06). Verified by
+`test_n_saf_03_never_up_and_down_together`,
+`test_n_saf_04_close_refused_while_open_in_progress` and
+`test_n_saf_04_simultaneous_open_and_close_buttons`.
+
+## 36. The assistance message is missing from the message precedence (F-CAB-26, F-FLT-05)
+
+F-CAB-26 lists the cab messages and lets OVERLOAD win, but does not
+mention "OUT OF SERVICE - PRESS ALARM FOR ASSISTANCE" (F-FLT-05,
+F-ALM-03), and F-FLT-07 does not say which displays show
+"OUT OF SERVICE".
+
+*Our decision:* "OUT OF SERVICE" goes on the cab position display and on
+the cab's display at every landing. The assistance message goes on the
+cab message display while the cab is latched and not at a landing. On
+release the displays show the floor until `cab.py` writes floor and
+direction again. Precedence against OVERLOAD and card messages is left to
+WP-1 and WP-6, who own the message display. Verified by
+`test_f_flt_07_door_fault_alert_and_out_of_service` and
+`test_f_flt_05_fault_between_floors_message_and_no_open`.

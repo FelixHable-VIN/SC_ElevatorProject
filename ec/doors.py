@@ -126,6 +126,15 @@ class DoorController:
             self._cancel(self._period_timer)
             self._period_timer = None
 
+    def reset_fault(self) -> None:
+        """F-FLT-08: an authorized staff reset has cleared the door fault.
+
+        Called by the safety module (``ec/safety.py``) once its reset rules
+        are met. Automatic door operation may resume; the doors are not
+        moved here (F-FLT-09 runs the check cycle).
+        """
+        self._faulted = False
+
     def set_cab_stationary_in_door_zone(self, value: bool) -> None:
         """Door-zone confirmation from the equipment (DEC-21, N-SAF-02)."""
         self._stationary_in_door_zone = value
@@ -436,7 +445,7 @@ class DoorController:
 
     @property
     def faulted(self) -> bool:
-        """True once F-FLT-02 has fired. Cleared by a staff reset (stage 6)."""
+        """True once F-FLT-02 has fired. Cleared by :meth:`reset_fault`."""
         return self._faulted
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid

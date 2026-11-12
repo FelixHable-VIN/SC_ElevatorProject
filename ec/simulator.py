@@ -166,7 +166,7 @@ class EquipmentSimulator(ElevatorEquipment):
             door_state=cab.door_state,
             door_lock_valid=cab.valid[SignalName.DOOR_LOCK],
             doorway=cab.doorway,
-            doorway_valid=True,
+            doorway_valid=cab.valid[SignalName.DOORWAY],
             load_kg=cab.load_kg,
             load_valid=cab.valid[SignalName.LOAD],
             fault=cab.fault,

@@ -87,16 +87,19 @@ class DoorwayState(Enum):
 
 
 class SignalName(Enum):
-    """Periodically refreshed safety signals (DEC-18, F-SEN-01).
+    """Safety signals whose validity the equipment reports (DEC-21, F-SEN-01).
 
-    These must be re-sent at least every SENSOR SIGNAL TIMEOUT or the EC
-    has to treat them as a sensor fault.
+    The first four are the periodically refreshed signals of DEC-18: they
+    must be re-sent at least every SENSOR SIGNAL TIMEOUT or the EC has to
+    treat them as a sensor fault. DOORWAY is the Door Way Sensor, whose
+    validity F-SEN-03 needs (open question 33).
     """
 
     FLOOR_POSITION = "FLOOR_POSITION"
     STOPPED_STATUS = "STOPPED_STATUS"
     DOOR_LOCK = "DOOR_LOCK"
     LOAD = "LOAD"
+    DOORWAY = "DOORWAY"
 
 
 class FaultKind(Enum):
