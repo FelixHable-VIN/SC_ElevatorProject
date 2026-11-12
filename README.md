@@ -23,6 +23,7 @@ and nothing can be injected or observed until the harness is in place.
 | `ec/recorder.py` | Timestamped trace of everything crossing the boundary |
 | `ec/render.py` | Read-only ASCII view of the building, for debugging |
 | `ec/doors.py` | Door state machine, F-DR-01 … F-DR-11 (stage 2) |
+| `ec/dispatcher.py` | Group dispatching, F-DSP-01 … F-DSP-15, 23 … 25 (stage 5, tested against stub cabs) |
 
 ### Two rules that must not be broken
 
@@ -77,7 +78,8 @@ No third-party dependencies. Python 3.10 or newer.
 2. **Door state machine — done** (F-DR-01 … F-DR-11, F-FLT-02)
 3. Single cab in AUTO (F-CAB-01 … F-CAB-19)
 4. Safety interlocks (N-SAF-01 … N-SAF-09)
-5. Group dispatching without rush hour (F-DSP-01 … F-DSP-15, 23–25)
+5. **Group dispatching without rush hour — done against stub cabs**
+   (F-DSP-01 … F-DSP-15, 23–25); wired to real cabs once stage 3 lands
 6. Overriding conditions in the rank order of Table 3.5
 7. Floor access control (F-ACC-01 … F-ACC-13)
 8. Event log, staff alerts, Turn ON / Turn OFF
