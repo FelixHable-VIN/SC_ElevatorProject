@@ -98,7 +98,6 @@ define — see item 5 of the review report.
 
 ---
 
-<<<<<<< HEAD
 # WP-4 Floor access control (F-ACC-01 … F-ACC-13, N-SEC-02/03)
 
 Raised while building `ec/access.py`. Every "Our decision" below is
@@ -367,13 +366,15 @@ check".
 (identifier, cab, result, time), with result STAFF.
 
 *Verified by:* `test_f_acc_11_every_check_is_recorded`.
-=======
+
+---
+
 # WP-3 Group dispatching (F-DSP-01 … F-DSP-15, F-DSP-23 … F-DSP-25)
 
 Raised while building `ec/dispatcher.py`. Every "Our decision" below is
 implemented and verified by the test named next to it in
 `tests/test_dispatcher.py`. Items 9–20 belong to WP-4 (floor access
-control) and live on its branch until it is merged.
+control) and are in the section above.
 
 ## 21. "Idle" is never defined
 
@@ -453,4 +454,3 @@ The long-wait staff alert after LONG WAIT TIME (N-PERF-07) is the
 escalation. Verified by
 `test_decision_q26_service_unavailable_is_reported_once` and
 `test_f_flt_03_faulted_only_cab_requests_stay_pending`.
->>>>>>> origin
