@@ -166,6 +166,8 @@ class Cab(EquipmentObserver):
         self._message_priorities = {
             "safety": 100,
             "overload": 80,
+            "conditions": 80,       # OVERLOAD from conditions.py (F-OVL-03 latch)
+            "fire_blocked": 75,     # FIRE RECALL BLOCKED (F-FIR-07, question 41)
             "obstruction": 70,
             "not_permitted": 60,
             "access": 40,
