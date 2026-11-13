@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elevator trace replay</title>
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --panel-2: #f1efe8; --line: #dedbd2; --line-strong: #c7c3b8;
+  --text: #24231f; --text-2: #5f5e5a; --text-3: #8b8a84;
+  --accent: #185fa5; --accent-bg: #e6f1fb; --accent-line: #85b7eb;
+  --ok: #3b6d11; --ok-bg: #eaf3de; --warn: #854f0b; --warn-bg: #faeeda; --lamp: #d98a0b;
+  --bad: #a32d2d; --bad-bg: #fcebeb; --goods: #5f5e5a; --goods-bg: #e9e7df;
+  --door: #b9b4a8; --shaft: #faf9f6;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --row: 22px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1b19; --panel: #242422; --panel-2: #2c2c2a; --line: #3a3a37; --line-strong: #4b4b47;
+    --text: #ecebe6; --text-2: #b4b2a9; --text-3: #888780;
+    --accent: #85b7eb; --accent-bg: #0c2f52; --accent-line: #378add;
+    --ok: #97c459; --ok-bg: #1f3409; --warn: #fac775; --warn-bg: #412402; --lamp: #fac775;
+    --bad: #f09595; --bad-bg: #4a1414; --goods: #b4b2a9; --goods-bg: #34342f;
+    --door: #6c6a63; --shaft: #20201e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1b19; --panel: #242422; --panel-2: #2c2c2a; --line: #3a3a37; --line-strong: #4b4b47;
+  --text: #ecebe6; --text-2: #b4b2a9; --text-3: #888780;
+  --accent: #85b7eb; --accent-bg: #0c2f52; --accent-line: #378add;
+  --ok: #97c459; --ok-bg: #1f3409; --warn: #fac775; --warn-bg: #412402; --lamp: #fac775;
+  --bad: #f09595; --bad-bg: #4a1414; --goods: #b4b2a9; --goods-bg: #34342f;
+  --door: #6c6a63; --shaft: #20201e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+button, select, input { font: inherit; color: inherit; }
+button {
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 7px;
+  padding: 5px 11px; cursor: pointer; min-height: 32px;
+}
+button:hover { background: var(--panel-2); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+select { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 7px; padding: 5px 8px; min-height: 32px; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+.sub { color: var(--text-2); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.tabs button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent); }
+.caption {
+  background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent-line);
+  border-radius: 9px; padding: 10px 14px; margin-bottom: 12px; min-height: 46px;
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline;
+}
+.caption .text { font-size: 15px; flex: 1 1 360px; }
+.caption .refs { font-family: var(--mono); font-size: 12px; opacity: .85; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.controls .time { font-family: var(--mono); min-width: 128px; text-align: right; }
+.scrub { flex: 1 1 260px; position: relative; height: 32px; display: flex; align-items: center; }
+.scrub input { width: 100%; margin: 0; accent-color: var(--accent); }
+.ticks { position: absolute; left: 8px; right: 8px; top: 0; height: 6px; pointer-events: none; }
+.ticks span { position: absolute; top: 0; width: 2px; height: 6px; background: var(--accent-line); border-radius: 1px; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.building { padding: 10px 10px 8px; overflow-x: auto; }
+.grid { position: relative; min-width: 470px; }
+.head, .floor {
+  display: grid; grid-template-columns: 34px 82px repeat(var(--cabs), minmax(56px, 1fr));
+  align-items: stretch;
+}
+.head { font-size: 12px; color: var(--text-2); padding-bottom: 4px; }
+.head div { text-align: center; }
+.head .goods { color: var(--goods); }
+.floor { height: var(--row); border-top: 1px solid var(--line); }
+.floor:last-child { border-bottom: 1px solid var(--line); }
+.floor .label { text-align: right; padding-right: 8px; color: var(--text-3); font-size: 12px; line-height: var(--row); }
+.floor.lobby .label { color: var(--text); }
+.hall { display: flex; align-items: center; gap: 3px; padding-left: 4px; font-size: 11px; }
+.lamp { width: 15px; text-align: center; color: var(--line-strong); }
+.lamp.on { color: var(--lamp); }
+.badge {
+  font-family: var(--mono); font-size: 11px; padding: 0 5px; border-radius: 4px; line-height: 16px;
+  background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent-line);
+}
+.cell { border-left: 1px solid var(--line); background: var(--shaft); position: relative; }
+.cabs-layer { position: absolute; left: 116px; right: 0; pointer-events: none; display: grid; grid-template-columns: repeat(var(--cabs), minmax(56px, 1fr)); }
+.shaft { position: relative; }
+.cab {
+  position: absolute; left: 6px; right: 6px; height: calc(var(--row) - 3px);
+  border-radius: 4px; border: 1.5px solid var(--text-2); background: var(--panel);
+  overflow: hidden; display: flex; align-items: center; justify-content: center;
+  transition: box-shadow .2s;
+}
+.cab .num { position: relative; z-index: 2; font-size: 11px; font-weight: 600; font-family: var(--mono); }
+.cab .door { position: absolute; top: 0; bottom: 0; width: 50%; background: var(--door); z-index: 1; }
+.cab .door.l { left: 0; }
+.cab .door.r { right: 0; }
+.cab.moving { border-color: var(--accent); }
+.cab.moving .door { background: color-mix(in srgb, var(--accent) 45%, var(--door)); }
+.cab.goods { border-style: dashed; }
+.cab.out { border-color: var(--bad); background: var(--bad-bg); }
+.cab.out .door { background: color-mix(in srgb, var(--bad) 55%, var(--door)); }
+.cab.unknown { opacity: .45; }
+.cab.chime { box-shadow: 0 0 0 3px var(--ok-bg), 0 0 0 4px var(--ok); }
+.cab .num { color: var(--text); background: var(--panel); border-radius: 3px; padding: 0 3px; line-height: 13px; }
+.lantern-badge { font-family: var(--mono); font-size: 11px; padding: 0 4px; border-radius: 4px; line-height: 16px; background: var(--ok-bg); color: var(--ok); }
+.side { display: flex; flex-direction: column; gap: 10px; }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.card { padding: 8px 10px; }
+.card .top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.card .name { font-size: 12px; color: var(--text-2); }
+.card .disp { font-family: var(--mono); font-size: 17px; }
+.card .meta { font-size: 12px; color: var(--text-2); }
+.card .queue { font-family: var(--mono); font-size: 12px; margin-top: 2px; }
+.card .msg { font-size: 12px; margin-top: 4px; padding: 3px 6px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); }
+.card .msg.bad { background: var(--bad-bg); color: var(--bad); }
+.pill { font-size: 11px; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--line-strong); color: var(--text-2); white-space: nowrap; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.pill.bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+.log { padding: 8px 10px; }
+.log .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 12px; color: var(--text-2); }
+.log .hdr label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+.log ol { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow-y: auto; font-family: var(--mono); font-size: 11.5px; }
+.log li { display: grid; grid-template-columns: 46px 16px 1fr; gap: 4px; padding: 3px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+.log li:hover { background: var(--panel-2); }
+.log li.now { background: var(--accent-bg); }
+.log .t { color: var(--text-3); text-align: right; }
+.log .d.in { color: var(--ok); }
+.log .d.out { color: var(--accent); }
+.log .d.ec { color: var(--warn); }
+.alerts { padding: 8px 10px; font-size: 12px; }
+.alerts div { color: var(--bad); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-2); font-size: 12px; margin-top: 8px; padding: 0 4px; }
+.legend i { font-style: normal; display: inline-block; width: 12px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; border: 1.5px solid var(--text-2); background: var(--panel); }
+.legend i.m { border-color: var(--accent); }
+.legend i.o { border-color: var(--bad); background: var(--bad-bg); }
+.legend i.g { border-style: dashed; }
+.empty { padding: 40px; text-align: center; color: var(--text-2); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="title">Elevator trace replay</h1>
+      <div class="sub" id="summary"></div>
+    </div>
+    <div class="sub">Group Elevator Controller · Team 4 · replay of recorded traces</div>
+  </header>
+  <nav class="tabs" id="tabs" aria-label="Scenarios"></nav>
+  <div class="caption" id="caption" aria-live="polite"><span class="text" id="captionText"></span><span class="refs" id="captionRefs"></span></div>
+  <div class="controls">
+    <button id="play" aria-label="Play">▶ Play</button>
+    <button id="restart" title="Back to the start (Home)">⏮</button>
+    <button id="prev" title="Previous caption ([)">◀ Step</button>
+    <button id="next" title="Next caption (])">Step ▶</button>
+    <div class="scrub">
+      <div class="ticks" id="ticks"></div>
+      <input id="scrub" type="range" min="0" max="100" step="0.05" value="0" aria-label="Simulated time">
+    </div>
+    <label class="sr" for="speed">Speed</label>
+    <select id="speed" title="Playback speed">
+      <option value="0.5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option>
+      <option value="4">4×</option><option value="8">8×</option>
+    </select>
+    <span class="time" id="time">0.0 / 0.0 s</span>
+  </div>
+  <div class="main">
+    <section class="panel building" aria-label="Building">
+      <div class="grid" id="grid"></div>
+      <div class="legend">
+        <span><i></i>idle or stopped</span><span><i class="m"></i>moving</span>
+        <span><i class="o"></i>out of service</span><span><i class="g"></i>goods cab</span>
+        <span><span style="color:var(--lamp)">▲▼</span> hall lamp lit</span>
+        <span><span class="badge">2</span> assigned cab</span>
+        <span><span class="lantern-badge">▲1</span> arrival lantern</span>
+      </div>
+    </section>
+    <aside class="side">
+      <div class="cards" id="cards"></div>
+      <div class="panel alerts" id="alerts" hidden></div>
+      <section class="panel log" aria-label="Event log">
+        <div class="hdr"><span>Trace: <span style="color:var(--ok)">←</span> signal in · <span style="color:var(--accent)">→</span> command out · <span style="color:var(--warn)">●</span> EC</span>
+          <label><input type="checkbox" id="verbose"> all</label></div>
+        <ol id="log"></ol>
+      </section>
+    </aside>
+  </div>
+</div>
+<script>
+const TRACES = /*__TRACES__*/[];
+
+const OPEN_TIME = 2.0, CLOSE_TIME = 3.0, NUDGE_TIME = 6.0, FLOOR_TIME = 2.0;
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } },
+};
+
+let trace = null, model = null, t = 0, playing = false, lastFrame = 0, speed = 2;
+
+// ---------------------------------------------------------------- labels
+function fl(i) { return i === 0 ? "B1" : String(i); }
+function arrow(d) { return d === "UP" ? "▲" : d === "DOWN" ? "▼" : "—"; }
+
+// --------------------------------------------------------- model building
+function buildModel(tr) {
+  const m = { cabs: {}, captions: [], log: [] };
+  for (const c of tr.cabs) {
+    const f = tr.start_floors[String(c)] ?? 0;
+    m.cabs[c] = { pos: [{ t: 0, p: f }], door: [{ t: 0, v: 0 }], moving: [], dir: 0, legFrom: f, legAt: 0, doorPending: null };
+  }
+  const posAt = (keys, at) => interp(keys, at, "p");
+  for (const e of tr.entries) {
+    const a = e.args;
+    if (e.dir === "NOTE") { m.captions.push({ t: e.t, text: a[0], refs: a[1] || "" }); continue; }
+    const c = m.cabs[a[0]];
+    switch (e.name) {
+      case "on_motion_started":
+        c.pos.push({ t: e.t, p: posAt(c.pos, e.t) }); c.dir = a[1] === "UP" ? 1 : -1;
+        c.legFrom = posAt(c.pos, e.t); c.legAt = e.t; c.moving.push([e.t, Infinity]); break;
+      case "on_floor_reached":
+        c.pos.push({ t: e.t, p: a[1] }); c.legFrom = a[1]; c.legAt = e.t; break;
+      case "on_stopped": {
+        let p = a[1];
+        if (!a[2] || p === null) {             // stopped between floors: nominal speed
+          const run = Math.min(1, (e.t - c.legAt) / FLOOR_TIME);
+          p = c.legFrom + c.dir * run;
+        }
+        c.pos.push({ t: e.t, p }); c.dir = 0;
+        const last = c.moving[c.moving.length - 1]; if (last && last[1] === Infinity) last[1] = e.t;
+        break;
+      }
+      case "open_doors": doorCommand(c, e.t, 1, OPEN_TIME); break;
+      case "close_doors": doorCommand(c, e.t, 0, CLOSE_TIME); break;
+      case "close_doors_nudging": doorCommand(c, e.t, 0, NUDGE_TIME); break;
+      case "on_doors_fully_open": c.door.push({ t: e.t, v: 1 }); c.doorPending = null; break;
+      case "on_doors_closed_and_locked": c.door.push({ t: e.t, v: 0 }); c.doorPending = null; break;
+    }
+    const line = describe(e);
+    if (line) m.log.push({ t: e.t, dir: e.dir, text: line.text, noisy: !!line.noisy });
+  }
+  // Insert the confirmation-less part of pending door moves at nominal speed.
+  for (const c of Object.values(m.cabs)) c.door.sort((x, y) => x.t - y.t);
+  return m;
+}
+
+function doorCommand(c, at, target, duration) {
+  const v = doorValue(c, at);
+  c.door.push({ t: at, v });
+  c.doorPending = { t: at, from: v, target, duration };
+  c.door.push({ t: at + Math.abs(target - v) * duration, v: target, nominal: true });
+}
+
+function doorValue(c, at) {
+  const p = c.doorPending;
+  if (p && at >= p.t) {
+    const k = Math.min(1, (at - p.t) / (p.duration * Math.max(0.01, Math.abs(p.target - p.from))));
+    return p.from + (p.target - p.from) * k;
+  }
+  return interp(c.door, at, "v");
+}
+
+function interp(keys, at, field) {
+  if (!keys.length) return 0;
+  if (at <= keys[0].t) return keys[0][field];
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const k = keys[i];
+    if (k.t <= at) {
+      const n = keys[i + 1];
+      if (!n || n.t === k.t) return k[field];
+      return k[field] + (n[field] - k[field]) * ((at - k.t) / (n.t - k.t));
+    }
+  }
+  return keys[keys.length - 1][field];
+}
+
+// Door keyframes include nominal end points that a later real event may
+// precede; drop a nominal point once a real confirmation or new command
+// follows it before it was due.
+function cleanDoors(m) {
+  for (const c of Object.values(m.cabs)) {
+    const out = [];
+    for (const k of c.door) {
+      while (out.length && out[out.length - 1].nominal && out[out.length - 1].t > k.t) out.pop();
+      out.push(k);
+    }
+    c.door = out;
+  }
+}
+
+function describe(e) {
+  const a = e.args, n = e.name;
+  const cab = (x) => `cab ${x}`;
+  switch (n) {
+    case "on_elevator_request_button": return a[2] ? { text: `${fl(a[0])} ${a[1]} pressed at the landing` } : { text: `${fl(a[0])} ${a[1]} released`, noisy: true };
+    case "on_floor_request_button": return a[2] ? { text: `${cab(a[0])}: floor ${fl(a[1])} button pressed` } : { text: `${cab(a[0])}: floor ${fl(a[1])} released`, noisy: true };
+    case "on_card_presented": return { text: `${cab(a[0])}: card presented` };
+    case "on_load": return { text: `${cab(a[0])}: load ${Math.round(a[1])} kg` };
+    case "on_motion_started": return { text: `${cab(a[0])} starts moving ${a[1].toLowerCase()}` };
+    case "on_floor_reached": return { text: `${cab(a[0])} at floor ${fl(a[1])}`, noisy: true };
+    case "on_slowdown_point": return { text: `${cab(a[0])} slowdown point of ${fl(a[1])}`, noisy: true };
+    case "on_stopped": return { text: a[2] ? `${cab(a[0])} stopped at ${fl(a[1])}, in door zone` : `${cab(a[0])} stopped outside a door zone` };
+    case "on_doors_fully_open": return { text: `${cab(a[0])} doors fully open` };
+    case "on_doors_closed_and_locked": return { text: `${cab(a[0])} doors closed and locked` };
+    case "on_doorway": return { text: `${cab(a[0])} doorway ${String(a[1]).toLowerCase()}` };
+    case "on_emergency_stop": return { text: `${cab(a[0])}: Emergency Stop ${a[1] ? "pulled" : "released"}` };
+    case "on_staff_reset": return { text: a[0] === null ? "staff reset, all cabs" : `staff reset for ${cab(a[0])}` };
+    case "on_fault": return { text: `${cab(a[0])} fault: ${a[1]}` };
+    case "on_mode_key": return { text: `${cab(a[0])} mode key ${a[1]}` };
+    case "on_fire_alarm": return { text: `fire alarm ${a[0] ? "active" : "cleared"}` };
+    case "move_up": return { text: `move up ${cab(a[0])}` };
+    case "move_down": return { text: `move down ${cab(a[0])}` };
+    case "slow_down": return { text: `slow down ${cab(a[0])}` };
+    case "stop": return { text: `stop ${cab(a[0])}` };
+    case "open_doors": return { text: `open doors ${cab(a[0])}` };
+    case "close_doors": return { text: `close doors ${cab(a[0])}` };
+    case "close_doors_nudging": return { text: `nudge doors closed ${cab(a[0])}` };
+    case "set_assigned_cab_indicator": return a[2] === null ? { text: `${fl(a[0])} ${a[1]} indicator cleared`, noisy: true } : { text: `${fl(a[0])} ${a[1]} assigned to ${cab(a[2])}` };
+    case "set_elevator_request_lamp": return { text: `${fl(a[0])} ${a[1]} hall lamp ${a[2] ? "on" : "off"}` };
+    case "set_floor_button_lamp": return { text: `${cab(a[0])} floor ${fl(a[1])} lamp ${a[2] ? "on" : "off"}` };
+    case "set_arrival_indicator": return { text: `${cab(a[1])} lantern ${a[2]} at ${fl(a[0])} ${a[3] ? "on" : "off"}`, noisy: !a[3] };
+    case "play_arrival_chime": return { text: `${cab(a[0])} chime ×${a[2]} at ${fl(a[1])}` };
+    case "announce_floor": return { text: `${cab(a[0])} announces floor ${fl(a[1])}`, noisy: true };
+    case "play_card_tone": return { text: `${cab(a[0])} card ${a[1] ? "accepted" : "refused"} tone` };
+    case "set_cab_message": return { text: a[1] ? `${cab(a[0])} message: ${a[1]}` : `${cab(a[0])} message cleared`, noisy: !a[1] };
+    case "set_buzzer": return { text: `${cab(a[0])} buzzer ${a[1] ? "on" : "off"}` };
+    case "send_staff_alert": return { text: `staff alert: ${a[0]}` };
+    case "set_cab_position_display": return { text: `${cab(a[0])} display "${a[1]}"`, noisy: true };
+    case "availability": return { text: `${cab(a[0])} ${a[1] ? "in service" : "out of service"}` };
+  }
+  return { text: `${n}(${a.join(", ")})`, noisy: true };
+}
+
+// ------------------------------------------------------------ state at t
+function stateAt(at) {
+  const s = { hall: {}, assigned: {}, display: {}, message: {}, lamps: {}, lantern: {}, load: {}, avail: {}, estop: {}, chime: {}, alerts: [], caption: null };
+  for (const c of trace.cabs) { s.lamps[c] = new Set(); s.load[c] = 0; }
+  for (const e of trace.entries) {
+    if (e.t > at) break;
+    const a = e.args;
+    switch (e.name) {
+      case "caption": s.caption = { text: a[0], refs: a[1] }; break;
+      case "set_elevator_request_lamp": s.hall[a[0] + a[1]] = a[2]; break;
+      case "set_assigned_cab_indicator": s.assigned[a[0] + a[1]] = a[2]; break;
+      case "set_cab_position_display": s.display[a[0]] = a[1]; break;
+      case "set_cab_message": s.message[a[0]] = a[1]; break;
+      case "set_floor_button_lamp": a[2] ? s.lamps[a[0]].add(a[1]) : s.lamps[a[0]].delete(a[1]); break;
+      case "set_arrival_indicator": if (a[3]) s.lantern[a[1]] = { floor: a[0], dir: a[2] }; else if (s.lantern[a[1]] && s.lantern[a[1]].floor === a[0]) delete s.lantern[a[1]]; break;
+      case "on_load": s.load[a[0]] = a[1]; break;
+      case "availability": s.avail[a[0]] = a[1]; break;
+      case "on_emergency_stop": s.estop[a[0]] = a[1]; break;
+      case "play_arrival_chime": s.chime[a[0]] = e.t; break;
+      case "send_staff_alert": s.alerts.push({ t: e.t, text: a[0] }); break;
+    }
+  }
+  return s;
+}
+
+// ------------------------------------------------------------- rendering
+function buildStatic() {
+  const grid = $("grid");
+  grid.style.setProperty("--cabs", trace.cabs.length);
+  const floors = trace.floors.slice().reverse();
+  const rowPx = Math.max(16, Math.min(26, Math.floor((window.innerHeight - 270) / floors.length)));
+  document.documentElement.style.setProperty("--row", rowPx + "px");
+  let html = `<div class="head"><div></div><div style="text-align:left;padding-left:4px">landing</div>`;
+  for (const c of trace.cabs) html += `<div class="${c === trace.goods_cab ? "goods" : ""}">${c === trace.goods_cab ? `cab ${c} · goods` : `cab ${c}`}</div>`;
+  html += `</div>`;
+  for (const f of floors) {
+    const i = f.index;
+    html += `<div class="floor${i === 1 ? " lobby" : ""}"><div class="label">${f.label}</div><div class="hall">`;
+    html += i < trace.floors.length - 1 ? `<span class="lamp" id="hu${i}">▲</span>` : `<span class="lamp"></span>`;
+    html += i > 0 ? `<span class="lamp" id="hd${i}">▼</span>` : `<span class="lamp"></span>`;
+    html += `<span id="as${i}"></span></div>`;
+    for (const c of trace.cabs) html += `<div class="cell" id="c${c}f${i}"></div>`;
+    html += `</div>`;
+  }
+  html += `<div class="cabs-layer" id="layer">`;
+  for (const c of trace.cabs) html += `<div class="shaft"><div class="cab${c === trace.goods_cab ? " goods" : ""}" id="cab${c}"><div class="door l"></div><div class="door r"></div><span class="num">${c}</span></div></div>`;
+  html += `</div>`;
+  grid.innerHTML = html;
+  const layer = $("layer"), head = grid.querySelector(".head");
+  layer.style.top = head.offsetHeight + "px";
+  layer.style.height = floors.length * rowPx + "px";
+  layer.querySelectorAll(".shaft").forEach((s) => { s.style.height = floors.length * rowPx + "px"; });
+
+  let cards = "";
+  for (const c of trace.cabs) cards += `<div class="panel card" id="card${c}"></div>`;
+  $("cards").innerHTML = cards;
+
+  const ticks = $("ticks"); ticks.innerHTML = "";
+  for (const cap of model.captions) {
+    const sp = document.createElement("span");
+    sp.style.left = (100 * cap.t / trace.duration) + "%";
+    sp.title = cap.text;
+    ticks.appendChild(sp);
+  }
+  $("scrub").max = trace.duration;
+  $("title").textContent = trace.title;
+  $("summary").textContent = trace.summary;
+  renderLog(true);
+}
+
+let lastLogKey = "";
+function renderLog(force) {
+  const verbose = $("verbose").checked;
+  const rows = model.log.filter((r) => verbose || !r.noisy);
+  let current = -1;
+  for (let i = 0; i < rows.length; i++) if (rows[i].t <= t + 1e-9) current = i;
+  const key = verbose + ":" + current;
+  if (!force && key === lastLogKey) return;
+  lastLogKey = key;
+  const ol = $("log");
+  if (force || ol.childElementCount !== rows.length) {
+    ol.innerHTML = rows.map((r, i) => {
+      const d = r.dir === "IN" ? ["in", "←"] : r.dir === "OUT" ? ["out", "→"] : ["ec", "●"];
+      return `<li data-t="${r.t}" data-i="${i}"><span class="t">${r.t.toFixed(1)}</span><span class="d ${d[0]}">${d[1]}</span><span>${escapeHtml(r.text)}</span></li>`;
+    }).join("");
+  }
+  ol.querySelectorAll("li.now").forEach((li) => li.classList.remove("now"));
+  ol.querySelectorAll("li").forEach((li, i) => { li.style.opacity = i > current ? "0.38" : "1"; });
+  if (current >= 0) {
+    const li = ol.children[current];
+    li.classList.add("now");
+    const top = li.offsetTop - ol.offsetTop, h = ol.clientHeight;
+    if (top < ol.scrollTop || top > ol.scrollTop + h - 24) ol.scrollTop = Math.max(0, top - h / 2);
+  }
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch])); }
+
+function render() {
+  const s = stateAt(t);
+  const rowPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
+  const top = trace.floors.length - 1;
+
+  for (const f of trace.floors) {
+    const i = f.index;
+    const u = $("hu" + i), d = $("hd" + i);
+    if (u) u.classList.toggle("on", !!s.hall[i + "UP"]);
+    if (d) d.classList.toggle("on", !!s.hall[i + "DOWN"]);
+    const parts = [];
+    if (s.assigned[i + "UP"]) parts.push(`<span class="badge" title="UP assigned">▲${s.assigned[i + "UP"]}</span>`);
+    if (s.assigned[i + "DOWN"]) parts.push(`<span class="badge" title="DOWN assigned">▼${s.assigned[i + "DOWN"]}</span>`);
+    for (const c of trace.cabs) {
+      const ln = s.lantern[c];
+      if (ln && ln.floor === i) parts.push(`<span class="lantern-badge" title="arrival lantern, cab ${c}">${arrow(ln.dir)}${c}</span>`);
+    }
+    const html = parts.join(" "), slot = $("as" + i);
+    if (slot.innerHTML !== html) slot.innerHTML = html;
+  }
+
+  const cards = [];
+  for (const c of trace.cabs) {
+    const cm = model.cabs[c];
+    const p = interp(cm.pos, t, "p");
+    const open = Math.max(0, Math.min(1, doorAt(cm, t)));
+    const el = $("cab" + c);
+    el.style.top = ((top - p) * rowPx + 1) + "px";
+    const moving = cm.moving.some(([a, b]) => t >= a && t < b);
+    const known = c in s.avail;
+    const out = known && !s.avail[c];
+    el.classList.toggle("moving", moving);
+    el.classList.toggle("out", out);
+    el.classList.toggle("unknown", !known);
+    el.classList.toggle("chime", s.chime[c] !== undefined && t - s.chime[c] < 1.2);
+    el.querySelector(".l").style.width = (50 * (1 - open)) + "%";
+    el.querySelector(".r").style.width = (50 * (1 - open)) + "%";
+
+    const doorWord = open > 0.98 ? "open" : open < 0.02 ? "closed" : "moving";
+    const status = !known ? `<span class="pill">no report</span>` : out ? `<span class="pill bad">out of service</span>` : `<span class="pill ok">in service</span>`;
+    const queue = [...s.lamps[c]].sort((x, y) => x - y).map(fl).join(" ") || "—";
+    const msg = s.message[c] ? `<div class="msg${out ? " bad" : ""}">${escapeHtml(s.message[c])}</div>` : "";
+    const est = s.estop[c] ? ` · <span style="color:var(--bad)">E-stop</span>` : "";
+    cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}</span>${status}</div>
+      <div class="disp">${escapeHtml(s.display[c] || "—")}</div>
+      <div class="meta">doors ${doorWord} · ${Math.round(s.load[c])} kg${est}</div>
+      <div class="queue">queue: ${queue}</div>${msg}`]);
+  }
+  for (const [c, html] of cards) { const card = $("card" + c); if (card._html !== html) { card.innerHTML = html; card._html = html; } }
+
+  const cap = s.caption;
+  $("captionText").textContent = cap ? cap.text : "Press play, or step through the captions.";
+  $("captionRefs").textContent = cap && cap.refs ? cap.refs : "";
+  const alerts = $("alerts");
+  alerts.hidden = !s.alerts.length;
+  alerts.innerHTML = s.alerts.map((a) => `<div>${a.t.toFixed(1)} s · ${escapeHtml(a.text)}</div>`).join("");
+
+  $("scrub").value = t;
+  $("time").textContent = `${t.toFixed(1)} / ${trace.duration.toFixed(1)} s`;
+  renderLog(false);
+}
+
+function doorAt(cm, at) { return interp(cm.door, at, "v"); }
+
+// -------------------------------------------------------------- playback
+function setPlaying(on) {
+  playing = on;
+  $("play").textContent = on ? "❚❚ Pause" : "▶ Play";
+  $("play").setAttribute("aria-label", on ? "Pause" : "Play");
+  if (on) { if (t >= trace.duration) t = 0; lastFrame = performance.now(); requestAnimationFrame(frame); }
+}
+
+function frame(now) {
+  if (!playing) return;
+  t = Math.min(trace.duration, t + (now - lastFrame) / 1000 * speed);
+  lastFrame = now;
+  render();
+  if (t >= trace.duration) { setPlaying(false); return; }
+  requestAnimationFrame(frame);
+}
+
+function seek(to) { t = Math.max(0, Math.min(trace.duration, to)); render(); }
+
+function stepCaption(dir) {
+  const caps = model.captions;
+  if (!caps.length) return;
+  if (dir > 0) { const n = caps.find((c) => c.t > t + 0.01); seek(n ? n.t + 0.01 : trace.duration); }
+  else { const p = [...caps].reverse().find((c) => c.t < t - 0.05); seek(p ? p.t + 0.01 : 0); }
+}
+
+function choose(index) {
+  trace = TRACES[index];
+  model = buildModel(trace); cleanDoors(model);
+  document.querySelectorAll("#tabs button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+  store.set("replay.scenario", trace.key);
+  setPlaying(false); t = 0;
+  buildStatic(); render();
+}
+
+function init() {
+  if (!TRACES.length) {
+    document.querySelector(".main").innerHTML = `<div class="panel empty">No traces embedded. Build this page with <code>python3 -m ui.build_replay</code>.</div>`;
+    return;
+  }
+  $("tabs").innerHTML = TRACES.map((tr, i) => `<button aria-pressed="false" data-i="${i}">${i + 1} · ${escapeHtml(tr.title)}</button>`).join("");
+  $("tabs").addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (b) choose(+b.dataset.i); });
+  $("play").addEventListener("click", () => setPlaying(!playing));
+  $("restart").addEventListener("click", () => seek(0));
+  $("prev").addEventListener("click", () => stepCaption(-1));
+  $("next").addEventListener("click", () => stepCaption(1));
+  $("scrub").addEventListener("input", (ev) => seek(parseFloat(ev.target.value)));
+  $("speed").addEventListener("change", (ev) => { speed = parseFloat(ev.target.value); store.set("replay.speed", ev.target.value); });
+  $("verbose").addEventListener("change", () => renderLog(true));
+  $("log").addEventListener("click", (ev) => { const li = ev.target.closest("li"); if (li) seek(parseFloat(li.dataset.t) + 0.001); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target.tagName === "SELECT" || (ev.target.tagName === "INPUT" && ev.target.type !== "range" && ev.target.type !== "checkbox")) return;
+    const step = ev.shiftKey ? 5 : 1;
+    if (ev.key === " ") { ev.preventDefault(); setPlaying(!playing); }
+    else if (ev.key === "ArrowRight") { ev.preventDefault(); seek(t + step); }
+    else if (ev.key === "ArrowLeft") { ev.preventDefault(); seek(t - step); }
+    else if (ev.key === "]") stepCaption(1);
+    else if (ev.key === "[") stepCaption(-1);
+    else if (ev.key === "Home") seek(0);
+    else if (/^[1-9]$/.test(ev.key) && +ev.key <= TRACES.length) choose(+ev.key - 1);
+  });
+  window.addEventListener("resize", () => { buildStatic(); render(); });
+  const savedSpeed = store.get("replay.speed");
+  if (savedSpeed && [...$("speed").options].some((o) => o.value === savedSpeed)) { $("speed").value = savedSpeed; speed = parseFloat(savedSpeed); }
+  const saved = TRACES.findIndex((tr) => tr.key === store.get("replay.scenario"));
+  choose(saved >= 0 ? saved : 0);
+}
+init();
+</script>
+</body>
+</html>
