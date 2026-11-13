@@ -11,17 +11,17 @@ Architecture, scope and work packages for the implementation phase. We are build
 Deadline  
 17 Nov
 
-Days left  
-7
-
 Tests green  
-131
+288
 
-Stages done  
-2 / 10
+Packages merged  
+3 / 6
 
 Deliverables  
 2
+
+> **Status is tracked in `docs/work-log.md`.** The numbers above are a
+> snapshot; the log carries the timeline, the decisions and what is open.
 
 01
 
@@ -78,9 +78,9 @@ The clock sits underneath all of it: the simulator schedules every sensor report
 | render.py     | Text view for debugging                  | —                    | done   |
 | doors.py      | Door state machine, five states          | F-DR-01–11, F-FLT-02 | done   |
 | cab.py        | Pending Queue, travel, stopping          | F-CAB-01–26          | WP-1   |
-| safety.py     | Movement guard, faults, sensor failure   | N-SAF, F-FLT, F-SEN  | WP-2   |
-| dispatcher.py | Which cab serves which hall call         | F-DSP-01–15          | WP-3   |
-| access.py     | Credentials and permitted floors         | F-ACC-01–13          | WP-4   |
+| safety.py     | Movement guard, faults, sensor failure   | N-SAF, F-FLT, F-SEN  | done   |
+| dispatcher.py | Which cab serves which hall call         | F-DSP-01–15          | done   |
+| access.py     | Credentials and permitted floors         | F-ACC-01–13          | done   |
 | conditions.py | Overriding conditions, fire recall       | F-EM, F-FIR, F-OVL   | WP-5   |
 | eventlog.py   | Append-only log, staff alerts            | N-SEC-04/05          | WP-6   |
 | controller.py | Event routing, modes, precedence         | F-SYS, F-MOD         | WP-6   |
