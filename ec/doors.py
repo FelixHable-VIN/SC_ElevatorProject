@@ -57,6 +57,8 @@ class DoorController:
         on_event: Optional[Callable[[str, str], None]] = None,
         on_fault: Optional[Callable[[int, FaultKind, str], None]] = None,
         on_closed: Optional[Callable[[int], None]] = None,
+        on_closing: Optional[Callable[[int], None]] = None,
+        show_message: Optional[Callable[[int, str], None]] = None,
     ) -> None:
         self.cab_id = cab_id
         self.clock = clock
@@ -67,6 +69,10 @@ class DoorController:
         self._on_event = on_event or (lambda kind, detail: None)
         self._on_fault = on_fault or (lambda cab, kind, detail: None)
         self._on_closed = on_closed or (lambda cab: None)
+        self._on_closing = on_closing or (lambda cab: None)
+        self._show_message = show_message or (
+            lambda cab, message: self.equipment.set_cab_message(cab, message)
+        )
 
         self.state: DoorState = DoorState.CLOSED
         self.mode: OperatingMode = self.config.DEFAULT_MODE
@@ -106,12 +112,17 @@ class DoorController:
         return self._command_open()
 
     def request_close(self) -> bool:
-        """Close on the cab logic's initiative.
-
-        Used by HOLD travel (F-MOD-15) and Turn OFF (F-SYS-04). The
-        blocking conditions of F-DR-02 still apply.
-        """
+        """Close on the cab logic's initiative, subject to all blockers."""
         return self._try_close()
+
+    def close_for_travel(self) -> bool:
+        """Close for an explicitly requested HOLD trip (F-MOD-15).
+
+        HOLD normally suppresses automatic PERIOD TIME closing. A staff
+        destination request is the one exception; obstruction, overload
+        and a held Open Door button still prevent departure.
+        """
+        return self._try_close(ignore_mode=True)
 
     def set_mode(self, mode: OperatingMode) -> None:
         """F-MOD-03, F-MOD-14, F-MOD-24: PERIOD TIME applies in AUTO only."""
@@ -277,14 +288,18 @@ class DoorController:
         self._start_operation_timer("open")
         return True
 
-    def _try_close(self) -> bool:
+    def _try_close(self, *, ignore_mode: bool = False) -> bool:
         """F-DR-02: close unless a blocking condition applies."""
         if self._faulted:
             return False
         if self.state is not DoorState.OPEN:
             return False
-        if self._close_blocked_reason() is not None:
+        blocked = self._close_blocked_reason()
+        if ignore_mode and blocked == f"cab is in {self.mode.value}":
+            blocked = None
+        if blocked is not None:
             return False
+        self._on_closing(self.cab_id)
         self.state = DoorState.CLOSING
         self._cancel_all_open_timers()
         self.equipment.close_doors(self.cab_id)
@@ -351,6 +366,7 @@ class DoorController:
         ):
             self._nudging_attempted = True
             self._cancel_all_open_timers()
+            self._on_closing(self.cab_id)
             self.state = DoorState.NUDGING
             self.equipment.close_doors_nudging(self.cab_id)
             self._start_operation_timer("nudge")
@@ -377,11 +393,11 @@ class DoorController:
             self.cab_id, self._overloaded or self._obstruction_warning
         )
         if self._overloaded:
-            self.equipment.set_cab_message(self.cab_id, MESSAGE_OVERLOAD)
+            self._show_message(self.cab_id, MESSAGE_OVERLOAD)
         elif self._obstruction_warning:
-            self.equipment.set_cab_message(self.cab_id, MESSAGE_OBSTRUCTION)
+            self._show_message(self.cab_id, MESSAGE_OBSTRUCTION)
         else:
-            self.equipment.set_cab_message(self.cab_id, "")
+            self._show_message(self.cab_id, "")
 
     # ----- timers -----------------------------------------------------
 
