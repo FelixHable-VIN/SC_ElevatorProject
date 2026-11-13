@@ -1,0 +1,83 @@
+"""Recorder trace -> plain JSON data the replay viewer reads.
+
+The viewer must be able to rebuild the whole picture from the trace
+alone, so the export keeps every entry the picture needs and its
+simulated time. Two kinds of entry are dropped, because the viewer can
+derive them and they would multiply the file size:
+
+* ``set_floor_display`` — every position change is repeated once per
+  landing (25 calls per cab per floor); ``set_cab_position_display``
+  carries the same text once.
+* ``on_status_tick`` — the heartbeat; the recorder skips it already.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from enum import Enum
+from typing import Any, Dict, List
+
+from ec.signals import floor_label
+
+from .demo_system import DemoSystem
+from .scenarios import Scenario
+
+#: Entries the viewer derives itself (see module docstring).
+DROPPED = {"set_floor_display", "on_status_tick"}
+
+#: Trace format version, bumped when the viewer must change with it.
+FORMAT = 1
+
+
+def plain(value: Any) -> Any:
+    """Enums, dataclasses and tuples as JSON-friendly values."""
+    if isinstance(value, Enum):
+        return value.value
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {k: plain(v) for k, v in dataclasses.asdict(value).items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, float):
+        return round(value, 3)
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    return str(value)
+
+
+def export(system: DemoSystem, scenario: Scenario) -> Dict[str, Any]:
+    """One recorded scenario as a dictionary the viewer understands."""
+    config = system.config
+    entries: List[Dict[str, Any]] = []
+    for entry in system.recorder.entries:
+        if entry.name in DROPPED:
+            continue
+        entries.append({
+            "t": round(entry.time, 3),
+            "dir": entry.direction,
+            "name": entry.name,
+            "args": plain(entry.args),
+        })
+    return {
+        "format": FORMAT,
+        "key": scenario.key,
+        "title": scenario.title,
+        "summary": scenario.summary,
+        "duration": round(system.now, 3),
+        "start": system.clock.start_datetime.isoformat(),
+        "floors": [
+            {"index": f, "label": floor_label(f)} for f in config.ALL_FLOORS
+        ],
+        "cabs": list(config.ALL_CAB_IDS),
+        "goods_cab": config.GOODS_CAB_ID,
+        "start_floors": {str(k): v for k, v in sorted(system.start_floors.items())},
+        "entries": entries,
+    }
+
+
+def to_json(traces: List[Dict[str, Any]]) -> str:
+    """Compact JSON, safe to embed inside a ``<script>`` element."""
+    text = json.dumps(traces, ensure_ascii=False, separators=(",", ":"))
+    return text.replace("</", "<\\/")
