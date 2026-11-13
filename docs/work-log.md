@@ -31,6 +31,7 @@ full suite on every push and every PR; `main` has never been red.
 | 13 Nov | #6 | `7f38fd7` Stage 4: safety guard, cab faults, sensor failures (N-SAF, F-FLT, F-SEN) | Cao Xuan Cuong |
 | 13 Nov | #7 | Housekeeping: architecture rules as tests, duplicate test file removed, this log | Felix |
 | 13 Nov | #8 | `ec/conditions.py`: Table 3.5 precedence, fire recall, overload, passenger alarm (F-EM, F-FIR, F-OVL, F-ALM) | Felix |
+| 14 Nov | — | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
 
 ### State at 13 Nov
 
@@ -208,7 +209,8 @@ merge. No direct pushes to `main`.
   wiring it must perform is written out in the `ec/safety.py` docstring.
 - `ec/eventlog.py` — append-only log with a hash chain, staff alerts.
 - The SRS review report.
-- Demo trace replay and slides.
+- Slides. The trace replay exists (`ui/`, D-8); `ui/demo_system.py`
+  does the module wiring until `ec/controller.py` replaces it.
 
 ### Overlaps to settle when `cab.py` and `controller.py` land
 

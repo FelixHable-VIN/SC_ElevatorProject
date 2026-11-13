@@ -24,6 +24,7 @@ and nothing can be injected or observed until the harness is in place.
 | `ec/render.py` | Read-only ASCII view of the building, for debugging |
 | `ec/doors.py` | Door state machine, F-DR-01 … F-DR-11 (stage 2) |
 | `ec/dispatcher.py` | Group dispatching, F-DSP-01 … F-DSP-15, 23 … 25 (stage 5, tested against stub cabs) |
+| `ui/` | Trace replay viewer — the GUI of stage 10, see below (not part of the EC) |
 
 ### Two rules that must not be broken
 
@@ -60,6 +61,29 @@ print(render(simulator, compact=True))   # grid of the whole building
 print(render_line(simulator))            # one line, for long runs
 watch(simulator, seconds=20, step=1.0)   # one line per simulated second
 ```
+
+### Replay viewer (the GUI)
+
+The demo visual is a replay of recorded traces, not a live UI (work-log
+D-8). Three scripted scenarios run against the wired EC modules, the
+recorder captures every command and signal with its simulated time, and
+the result is one self-contained HTML page:
+
+```bash
+python3 -m ui.build_replay              # all scenarios -> ui/out/replay.html
+python3 -m ui.build_replay journey      # just one: journey, busy, emergency
+open ui/out/replay.html                 # double-click works too; no server
+```
+
+The page animates the building (cab positions, doors, hall lamps,
+assigned-cab badges, arrival lanterns), shows each cab's display, load,
+queue and messages, and lists the trace beside it. Captions carry the
+requirement IDs. Keys: space play/pause, arrows ±1 s (shift ±5 s),
+`[` `]` previous/next caption, `1`–`3` scenario.
+
+`ui/demo_system.py` wires the modules the way `ec/safety.py` prescribes,
+as a stand-in until `ec/controller.py` exists. The scenarios are also
+end-to-end tests (`tests/test_ui.py`).
 
 No third-party dependencies. Python 3.10 or newer.
 
