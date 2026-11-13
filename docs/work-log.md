@@ -1,0 +1,207 @@
+# Work log — Phase 2
+
+A record of what was built, when, and why. Kept so that the Phase 2
+review report and the Phase 3 traceability work can be written from
+evidence rather than memory.
+
+**How to use it.** Append to it in the same pull request as the work it
+describes. One entry per merged pull request, one entry per decision
+that was not simply "do what the SRS says". Keep entries short; the
+detail belongs in the code, in `docs/open-questions.md`, or in the test
+that proves the behaviour.
+
+Three sections: what happened (§1), what we decided (§2), what is open
+(§3).
+
+---
+
+## 1. Timeline
+
+Every change reached `main` through a reviewed pull request. CI runs the
+full suite on every push and every PR; `main` has never been red.
+
+| Date | PR | Change | Author |
+|---|---|---|---|
+| 27 Oct | — | `600af34` Stage 1: simulation harness — clock, equipment boundary, simulator, recorder | Felix |
+| 27 Oct | #1 | `dcd48fa` Stage 1b: read-only ASCII view of the building | Felix |
+| 10 Nov | #2 | `86f2109` Stage 2: door state machine (F-DR-01…F-DR-11, F-FLT-02) | Felix |
+| 12 Nov | #3 | `edd757a` Shared Claude Code context: build plan, full SRS as text | Minh Hien |
+| 12 Nov | #4 | `7003ad8` Stage 5: group dispatching without rush hour (F-DSP-01…15, 23…25) | Do Dinh Phuc |
+| 12 Nov | #5 | `be2c73b` WP-4: floor access control (F-ACC-01…13, N-SEC-02/03) | Minh Hien |
+| 13 Nov | #6 | `7f38fd7` Stage 4: safety guard, cab faults, sensor failures (N-SAF, F-FLT, F-SEN) | Cao Xuan Cuong |
+| 13 Nov | #7 | Housekeeping: architecture rules as tests, duplicate test file removed, this log | Felix |
+
+### State at 13 Nov
+
+288 tests, 0 failures, 2 deliberate skips (rush hour, see D-2).
+
+Merged: `clock`, `config`, `signals`, `equipment`, `simulator`,
+`recorder`, `render`, `doors`, `dispatcher`, `access`, `safety`.
+
+Not yet written: `cab`, `conditions`, `controller`, `eventlog`.
+
+No module imports another controller module. Four finished packages, no
+integration between them yet — `cab.py` is the missing piece that lets
+them be wired together.
+
+---
+
+## 2. Decisions
+
+Numbered so the review report can cite them. Each one names what the SRS
+left open, what we chose, and where the choice lives.
+
+### Architecture
+
+**D-1 · Build the test harness before any controller logic**
+*27 Oct.* Every acceptance criterion in SRS Section 3 is phrased as
+"inject X, observe Y". Nothing can be injected or observed without a
+harness, so the clock, the boundary, the simulator and the recorder were
+built first and the controller second. Cost: two days with nothing
+demonstrable. Benefit: every requirement since has been testable the day
+it was written.
+
+**D-2 · Two architecture rules, enforced by tests**
+*27 Oct, enforced 13 Nov.* (a) No real clock outside `ec/clock.py`.
+(b) No controller module imports `ec/simulator.py`. Both are checked by
+`tests/test_architecture.py`; a violation fails the build. A convention
+nobody checks is a convention nobody keeps.
+
+**D-3 · One boundary, two interfaces**
+`ElevatorEquipment` carries commands out of the EC, `EquipmentObserver`
+carries signals in. The controller depends on both and on no
+implementation; the simulator implements them. This satisfies N-CON-08
+structurally rather than by promise, and it is what makes a replay
+viewer or real hardware possible later without touching the controller.
+
+**D-4 · The cab contract is `CabView`**
+*12 Nov, `ec/dispatcher.py`.* The dispatcher needs cab id, floor,
+direction, idle, in_service, load and next stoppable floor. WP-3 defined
+and documented that shape before `cab.py` existed, so `cab.py` has a
+contract to satisfy instead of an interface to negotiate. This removed
+the main integration risk of working in parallel.
+
+**D-5 · The safety guard is the only path to movement**
+*13 Nov, `ec/safety.py`.* `GuardedEquipment` has the same interface as
+the real equipment and asks the monitor before every move, open and
+close. Cab and door logic are handed `monitor.guard`, never the raw
+equipment, so no mode, credential or scheduling rule can route around
+the check (N-SAF-06).
+
+### Scope
+
+**D-6 · Rush-hour operation removed**
+F-DSP-16…22, 26, 29, 30. Almost entirely *Desirable* in the SRS itself,
+and the subject of two of our findings (Q-3, Q-4). Two dispatcher tests
+are marked `@unittest.skip` with this reason rather than deleted, so the
+gap is visible in the test output. Group 1 have since split F-DSP-02 so
+that the Vital eligibility rule no longer depends on the rush-hour
+block, which makes this cut clean rather than a hole.
+
+**D-7 · Power failure and backup evacuation removed**
+F-PWR-01…09. *Vital.* Removed for time, not for principle. Declared as
+a gap in the review report, with rank 3 of the Table 3.5 precedence
+stack left in place so it can be added without rework.
+
+**D-8 · Graphical interface replaced by a trace replay**
+The recorder already captures every command and signal with timestamps.
+A replay viewer reads that trace and animates it; it holds no logic,
+cannot break the build, and cannot fail live during the demo. Live
+interactivity was judged not worth the risk in the remaining time.
+
+### Filling gaps in the SRS
+
+**D-9 · We specified and built F-INT-12 and F-INT-13**
+Both are referenced by Appendix A and by N-PERF-01 but never defined in
+Section 3.1. We built them as the `inject_*` / `press_*` / `set_*`
+methods of `EquipmentSimulator` and as `ec/recorder.py`. Group 1
+confirmed on 10 Nov that this matches their intent: injection of buttons,
+sensors, fire and power events, a settable and advanceable clock, and
+timestamped input/output records.
+
+**D-10 · A controllable simulated clock**
+DEC-26 says only "local clock". We read it as a clock belonging to the
+simulation, with a settable start date and instant advancement. Group 1
+endorsed this reading on 10 Nov. One deliberate divergence: their
+proposal falls back to the host clock when no start value is set; we
+start at a fixed Monday 05:30 instead, because a reproducible default
+matters more to us than realism.
+
+**D-11 · Buttons deliver press and release**
+F-DSP-28 and F-CAB-05 require a button held for CANCEL HOLD TIME, but
+Table 4 defines no release event. We added press/release to the button
+signals. **Still unanswered by Group 1.**
+
+**D-12 · Obstruction while the doors are fully open holds PERIOD TIME**
+The Figure 5 table offers "timer restarted *or* held". We hold the timer
+while the doorway is blocked and restart it on clearance, so the doors
+do not shut the instant the obstruction is removed. Verified by
+`test_decision_a_obstruction_while_open_holds_period_time`.
+
+**D-13 · A new obstruction during nudging reopens the doors**
+Section 3.2.5 says it "stops the doors"; the Figure 5 table says
+Nudging → Opening. We follow Figure 5, because stopping would leave a
+half-closed door that no requirement reopens. Verified by
+`test_decision_b_new_obstruction_during_nudging_reopens`.
+
+**D-14 · Per-package decisions are recorded with their questions**
+Questions 9–20 (access control), 21–26 (dispatching) and 27–36 (safety)
+in `docs/open-questions.md` each carry the decision taken alongside the
+question. They are not repeated here; the report cites that file.
+
+### Process
+
+**D-15 · Tests are named after the acceptance criterion they verify**
+`test_f_dr_01_doors_stay_open_for_period_time`. The Phase 3 traceability
+matrix is then a by-product of the test names rather than a separate
+exercise.
+
+**D-16 · `main` is always green, every change arrives as a reviewed PR**
+Seven pull requests, each reviewed by a second member, CI green before
+merge. No direct pushes to `main`.
+
+---
+
+## 3. Open
+
+### Blocking
+
+- **`ec/cab.py` does not exist.** Without it there is no passenger
+  journey, no integration and no demo, and `safety.py` and
+  `dispatcher.py` remain unused libraries. The contract is fixed (D-4).
+
+### Not yet started
+
+- `ec/conditions.py` — Table 3.5 precedence, fire recall, overload,
+  passenger alarm. F-OVL-03 (overload reported while the cab is moving)
+  is implemented nowhere today; `doors.py` covers F-DR-09 at a floor and
+  `safety.py` only refuses to move an overloaded cab.
+- `ec/controller.py` — event routing, Turn ON/OFF, mode switching. The
+  wiring it must perform is written out in the `ec/safety.py` docstring.
+- `ec/eventlog.py` — append-only log with a hash chain, staff alerts.
+- The SRS review report.
+- Demo trace replay and slides.
+
+### Questions Group 1 have not answered
+
+- **Q-5** button press/release semantics (D-11).
+- **Q-7, Q-8** the two door ambiguities (D-12, D-13) — these were
+  resolved after the first round of questions was sent and have not yet
+  been put to them.
+- **Q-6** the waiting-time target against the fixed dispatching rule.
+  Group 1 replied on 10 Nov that this is pending a normal-traffic
+  simulation they have not run. With our clock a 60-minute run of the
+  Table 3.7 normal profile costs milliseconds, so we could answer it
+  once `cab.py` and the dispatcher are wired together.
+
+### Known compromises to declare in the report
+
+- Response times are currently measured in simulated time only. Because
+  the controller responds within a single simulated instant, every limit
+  passes trivially. Group 1's answer of 10 Nov asks for these to be
+  checked at 1× real time. Recording real elapsed time alongside
+  simulated time in the recorder would close this; it is not done yet.
+- `ec/` is a Python package, not an architectural layer: `simulator.py`,
+  `recorder.py` and `render.py` live there although they are not part of
+  the EC. The import graph, not the folder name, carries the
+  architecture, and `tests/test_architecture.py` enforces it.
