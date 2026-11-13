@@ -100,7 +100,7 @@ Then check `monitor.is_available(cab)`, `monitor.latched(cab)`,
 | Package | What to do |
 |---|---|
 | WP-1 `cab.py` | Send every move through `monitor.guard`. Report `in_service = monitor.is_available(cab)`. Provide the `cancel_floor_stops(cab, reason)` hook: cancel the Floor Stop Requests, switch their lamps off, record it (F-FLT-04). Rewrite the displays when the cab becomes available again. |
-| WP-5 `conditions.py` | Pass extra movement-inhibiting conditions through `inhibitor`. Read latches with `latched()`; do not hold a second copy (question 27). |
+| WP-5 `conditions.py` | Pass extra movement-inhibiting conditions through `inhibitor`. Read latches with `latched()`; do not hold a second copy (question 27). A latched condition of its own with a cause that can persist (F-OVL-03 abnormal load) is reported once with `report_fault(cab, kind, detail, source="ABNORMAL_LOAD", trigger=lambda: overloaded)` and read back with `fault_latched(cab, "ABNORMAL_LOAD")`; a staff reset then keeps it while `trigger()` is True. |
 | WP-6 controller | Route every equipment signal to the monitor **before** any other module. Pass `is_staff=access.is_staff`, `record=` the event log, `open_doors_for_release=doors[c].open_for_service`, and `on_conditions_cleared` calling `doors[c].reset_fault()`. Build doors with `monitor.guard` and `on_fault=monitor.report_fault`. |
 
 ## Known limitations

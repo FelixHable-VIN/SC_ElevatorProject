@@ -26,13 +26,28 @@ Wiring, done by the controller (WP-6)::
         cancel_floor_stops=...,                         # cab.py, F-FLT-04
         open_doors_for_release=lambda c: doors[c].open_for_service(),
         on_conditions_cleared=...,                      # doors[c].reset_fault()
+        inhibitor=conditions.inhibitor,                 # WP-5, rank-1 extras
     )
     doors = DoorController(cab_id, clock, monitor.guard, config,
                            on_fault=monitor.report_fault)
 
 Every :class:`EquipmentObserver` signal must reach the monitor *before*
-any other module, so that, for example, the cab never asks to move on a
-"doors closed and locked" signal the monitor has not seen yet.
+any other module (then ``conditions.py``, then the rest), so that, for
+example, the cab never asks to move on a "doors closed and locked"
+signal the monitor has not seen yet.
+
+A module that detects a latched condition of its own reports it with
+:meth:`SafetyMonitor.report_fault`. If that condition has a cause that
+can still be present, it passes ``source`` (its own latch) and
+``trigger`` (is the cause still there?), and then reads the latch back
+with :meth:`SafetyMonitor.fault_latched` instead of keeping a second
+copy. F-OVL-03, the abnormal load condition of ``conditions.py``, is
+the case this exists for (question 27)::
+
+    monitor.report_fault(cab_id, FaultKind.EQUIPMENT_FAULT, detail,
+                         source="ABNORMAL_LOAD",
+                         trigger=lambda: overloaded[cab_id])
+    monitor.fault_latched(cab_id, "ABNORMAL_LOAD")    # True until reset
 
 Where the SRS leaves room we decided, and recorded the decision in
 ``docs/open-questions.md`` (questions 27 to 36). In short:
@@ -99,6 +114,12 @@ _CONDITION_OF_FAULT = {
 _DOOR_CHECK_AFTER = (ConditionKind.DOOR_FAULT, ConditionKind.STOPPING_FAULT)
 
 _KEY_EMERGENCY_STOP = "EMERGENCY_STOP"
+
+
+def fault_latch_key(kind: FaultKind, source: Optional[str] = None) -> str:
+    """The latch key for a fault: one latch per ``source``, else per kind."""
+    return f"FAULT:{source}" if source else f"FAULT:{kind.value}"
+
 _KEY_STALE = "SENSOR:STALE"
 _KEY_CONTRADICTORY = "SENSOR:CONTRADICTORY"
 
@@ -119,6 +140,10 @@ class LatchedCondition:
     trigger_active: bool = True
     fault: Optional[FaultKind] = None       # equipment or EC-detected fault
     signal: Optional[SignalName] = None     # invalid sensor signal
+    #: For a fault reported by another module: is its cause still there?
+    trigger: Optional[Callable[[], bool]] = field(
+        default=None, repr=False, compare=False
+    )
 
     def describe(self) -> str:
         return f"{self.kind.value} ({self.detail})" if self.detail else self.kind.value
@@ -232,6 +257,16 @@ class SafetyMonitor(EquipmentObserver):
     def latched(self, cab_id: int) -> List[LatchedCondition]:
         """The conditions currently latched for ``cab_id``."""
         return list(self._cab(cab_id).latches.values())
+
+    def fault_latched(
+        self, cab_id: int, source: str, kind: FaultKind = FaultKind.EQUIPMENT_FAULT
+    ) -> bool:
+        """Is the fault reported under ``source`` still latched?
+
+        Lets the reporting module read the one latch back instead of
+        holding a second copy that a reset could leave out of step.
+        """
+        return fault_latch_key(kind, source) in self._cab(cab_id).latches
 
     def move_blocked_reason(self, cab_id: int, direction: Direction) -> Optional[str]:
         """Why a move command must not be issued now, or None (N-SAF-01).
@@ -486,13 +521,30 @@ class SafetyMonitor(EquipmentObserver):
         self._latch_fault(s, kind, detail)
         self._evaluate(s)
 
-    def report_fault(self, cab_id: int, kind: FaultKind, detail: str = "") -> None:
+    def report_fault(
+        self,
+        cab_id: int,
+        kind: FaultKind,
+        detail: str = "",
+        *,
+        source: Optional[str] = None,
+        trigger: Optional[Callable[[], bool]] = None,
+    ) -> None:
         """A fault the EC itself detected, e.g. F-FLT-02 in ``doors.py``.
 
-        Same signature as ``DoorController``'s ``on_fault`` callback.
+        With only the first three arguments it matches ``DoorController``'s
+        ``on_fault`` callback. Such a fault has no live cause the monitor
+        can see, so the next authorized reset clears it (question 32).
+
+        ``source`` gives the fault its own latch, so it is neither merged
+        with an equipment fault of the same kind nor cleared with it.
+        ``trigger`` says whether its cause is still present; while it
+        returns True a staff reset keeps the latch (F-FLT-06, N-SAF-07).
+        F-OVL-03 uses both: the abnormal load latch must survive a reset
+        for as long as the cab is still overloaded.
         """
         s = self._cab(cab_id)
-        self._latch_fault(s, kind, detail)
+        self._latch_fault(s, kind, detail, source=source, trigger=trigger)
         self._evaluate(s)
 
     def on_emergency_stop(self, cab_id: int, active: bool, at: float = 0.0) -> None:
@@ -531,9 +583,12 @@ class SafetyMonitor(EquipmentObserver):
         credential = (credential_id or "").strip()
         shown = credential or "-"
         if cab_id is None:
+            # Other modules may act on it (F-FIR-08 in conditions.py); only
+            # the cab-level latches held here are left untouched.
             self._record("STAFF_RESET_NOT_APPLIED", None,
-                         f"all-cabs reset (credential {shown}): cab faults are "
-                         "cleared only by a reset at that cab (F-FLT-08)")
+                         f"all-cabs reset (credential {shown}): cab-level "
+                         "latches are not cleared by it; each needs a reset "
+                         "at that cab (F-FLT-08)")
             return
         s = self._cab(cab_id)
         if not credential or not self._is_staff(credential):
@@ -638,11 +693,19 @@ class SafetyMonitor(EquipmentObserver):
     # latching (F-FLT-01, F-FLT-06, F-SEN-02)
     # ==================================================================
 
-    def _latch_fault(self, s: _CabSafety, kind: FaultKind, detail: str) -> None:
+    def _latch_fault(
+        self,
+        s: _CabSafety,
+        kind: FaultKind,
+        detail: str,
+        source: Optional[str] = None,
+        trigger: Optional[Callable[[], bool]] = None,
+    ) -> None:
         condition = _CONDITION_OF_FAULT.get(kind, ConditionKind.EQUIPMENT_FAULT)
         if not detail and condition.value != kind.value:
             detail = kind.value                     # e.g. EQUIPMENT_FAULT (OVERRUN)
-        self._latch(s, f"FAULT:{kind.value}", condition, detail, fault=kind)
+        self._latch(s, fault_latch_key(kind, source), condition, detail,
+                    fault=kind, trigger=trigger)
 
     def _latch_sensor(self, s: _CabSafety, signal: SignalName) -> None:
         self._latch(s, f"SENSOR:{signal.value}", ConditionKind.SENSOR_FAULT,
@@ -656,13 +719,16 @@ class SafetyMonitor(EquipmentObserver):
         detail: str,
         fault: Optional[FaultKind] = None,
         signal: Optional[SignalName] = None,
+        trigger: Optional[Callable[[], bool]] = None,
     ) -> None:
         existing = s.latches.get(key)
         if existing is not None:
             existing.trigger_active = True
+            if trigger is not None:
+                existing.trigger = trigger
             return
         condition = LatchedCondition(key, kind, detail, self.clock.now,
-                                     fault=fault, signal=signal)
+                                     fault=fault, signal=signal, trigger=trigger)
         s.latches[key] = condition
         self._cancel_door_check(s)
         self._record("CONDITION_LATCHED", s.cab_id,
@@ -680,6 +746,8 @@ class SafetyMonitor(EquipmentObserver):
 
     def _trigger_active(self, s: _CabSafety, c: LatchedCondition) -> bool:
         """Is whatever caused ``c`` still present? (F-FLT-06, F-SEN-05)"""
+        if c.trigger is not None:
+            return bool(c.trigger())        # reported by another module
         if c.key == _KEY_EMERGENCY_STOP:
             return s.emergency_stop
         if c.fault is not None:
