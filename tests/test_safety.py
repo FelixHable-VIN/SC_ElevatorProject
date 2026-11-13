@@ -697,6 +697,120 @@ class FaultTests(SafetyTestCase):
 
 
 # ======================================================================
+# Faults reported by another module, with a live cause (F-OVL-03)
+# ======================================================================
+
+class ReportedFaultTriggerTests(SafetyTestCase):
+    """``report_fault(..., source=, trigger=)``: the abnormal load latch of
+    F-OVL-03 is held here, once, and survives a reset while its cause does.
+
+    ``self.overloaded`` stands in for the overload state of conditions.py.
+    """
+
+    SOURCE = "ABNORMAL_LOAD"
+
+    def setUp(self):
+        super().setUp()
+        self.overloaded = {c: False for c in self.config.ALL_CAB_IDS}
+
+    def report_abnormal_load(self, cab_id: int) -> None:
+        self.overloaded[cab_id] = True
+        self.monitor.report_fault(
+            cab_id, FaultKind.EQUIPMENT_FAULT,
+            f"cab {cab_id}: overload reported while moving (F-OVL-03)",
+            source=self.SOURCE,
+            trigger=lambda: self.overloaded[cab_id],
+        )
+
+    def availability_of(self, cab_id: int, since: int) -> List[bool]:
+        """Availability changes of ``cab_id`` from list position ``since`` on."""
+        return [available for _, cab, available in self.availability[since:]
+                if cab == cab_id]
+
+    def test_f_ovl_03_overload_while_moving_stops_and_inhibits(self):
+        self.start_moving_up(2)
+        self.report_abnormal_load(2)
+        self.assertEqual(len(self.commands("stop", 2)), 1)
+        self.assertTrue(self.monitor.fault_latched(2, self.SOURCE))
+        self.assertFalse(self.monitor.is_available(2))
+        self.assertEqual(self.commands("open_doors", 2), [])
+        self.assert_no_violation()
+
+    def test_f_ovl_03_reset_while_still_overloaded_keeps_the_latch(self):
+        """Acceptance: travel does not automatically resume."""
+        self.report_abnormal_load(2)
+        before_reset = len(self.availability)
+        self.sim.staff_reset(2, STAFF)
+        self.assertTrue(self.monitor.fault_latched(2, self.SOURCE))
+        self.assertFalse(self.monitor.is_available(2))
+        self.assertIn("still active", self.records("STAFF_RESET", 2)[-1].detail)
+        self.guard.move_up(2)
+        self.assert_no_move(2)
+        self.assert_refused_because(2, "latched")
+        self.assertEqual(self.availability_of(2, before_reset), [],
+                         "the dispatcher must not be told the cab is back")
+
+    def test_f_ovl_03_reset_after_the_load_is_resolved_clears_the_latch(self):
+        """"require staff reset after the condition is resolved"."""
+        self.report_abnormal_load(2)
+        self.overloaded[2] = False
+        self.clock.advance(HEARTBEAT_INTERVAL)
+        self.assertTrue(self.monitor.fault_latched(2, self.SOURCE),
+                        "resolving the load alone must not release the cab")
+        self.sim.staff_reset(2, STAFF)
+        self.assertFalse(self.monitor.fault_latched(2, self.SOURCE))
+        self.assertTrue(self.monitor.is_available(2))
+
+    def test_n_saf_07_no_release_while_the_reported_cause_remains(self):
+        """A second reset after a first kept the latch still needs the cause gone."""
+        self.report_abnormal_load(2)
+        self.sim.staff_reset(2, STAFF)
+        self.clock.advance(5.0)
+        self.sim.staff_reset(2, STAFF)
+        self.assertFalse(self.monitor.is_available(2))
+        self.overloaded[2] = False
+        self.sim.staff_reset(2, STAFF)
+        self.assertTrue(self.monitor.is_available(2))
+
+    def test_f_flt_06_a_reported_source_has_its_own_latch_and_alert(self):
+        """Not merged into an equipment fault of the same kind."""
+        self.sim.inject_fault(2, FaultKind.EQUIPMENT_FAULT, "drive")
+        alerts = len(self.sim.staff_alerts)
+        self.report_abnormal_load(2)
+        self.assertEqual(self.keys(2), {"FAULT:EQUIPMENT_FAULT", "FAULT:ABNORMAL_LOAD"})
+        self.assertEqual(len(self.sim.staff_alerts), alerts + 1)
+        self.assertEqual(len(self.records("CONDITION_LATCHED", 2)), 2)
+
+    def test_f_flt_06_each_latch_is_cleared_by_its_own_cause(self):
+        """Repairing the drive releases that latch only; the load latch stays."""
+        self.sim.inject_fault(2, FaultKind.EQUIPMENT_FAULT, "drive")
+        self.report_abnormal_load(2)
+        self.sim.clear_fault(2)
+        self.clock.advance(HEARTBEAT_INTERVAL)        # report shows it repaired
+        self.sim.staff_reset(2, STAFF)
+        self.assertEqual(self.keys(2), {"FAULT:ABNORMAL_LOAD"})
+        self.assertFalse(self.monitor.is_available(2))
+
+    def test_f_flt_08_reported_fault_without_trigger_still_clears_on_reset(self):
+        """The three-argument form used by doors.py keeps its behaviour (q32)."""
+        self.monitor.report_fault(1, FaultKind.EQUIPMENT_FAULT, "detected by the EC")
+        self.assertEqual(self.keys(1), {"FAULT:EQUIPMENT_FAULT"})
+        self.sim.staff_reset(1, STAFF)
+        self.assertEqual(self.monitor.latched(1), [])
+        self.assertTrue(self.monitor.is_available(1))
+
+    def test_fault_latched_answers_per_cab_and_per_source(self):
+        self.report_abnormal_load(2)
+        self.assertTrue(self.monitor.fault_latched(2, self.SOURCE))
+        self.assertFalse(self.monitor.fault_latched(1, self.SOURCE))
+        self.assertFalse(self.monitor.fault_latched(2, "SOMETHING_ELSE"))
+        self.assertEqual(ec.safety.fault_latch_key(FaultKind.EQUIPMENT_FAULT, self.SOURCE),
+                         "FAULT:ABNORMAL_LOAD")
+        self.assertEqual(ec.safety.fault_latch_key(FaultKind.DOOR_FAULT),
+                         "FAULT:DOOR_FAULT")
+
+
+# ======================================================================
 # F-SEN-01 to F-SEN-05: sensor failures
 # ======================================================================
 
