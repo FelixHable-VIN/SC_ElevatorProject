@@ -561,6 +561,52 @@ class WorkedExamplesTest(unittest.TestCase):
 # Decisions recorded in docs/open-questions.md
 # ======================================================================
 
+class SuspensionTest(DispatcherTestCase):
+    """Pausing ordinary service for fire recall and Turn OFF."""
+
+    def test_f_fir_01_no_request_is_registered_while_suspended(self):
+        """Acceptance: press hall buttons; no request registered or assigned."""
+        self.dispatcher.suspend("fire alarm")
+        self.assertIsNone(self.press(7, UP))
+        self.assertIsNone(self.dispatcher.request(7, UP))
+        self.assertIsNone(self.hall_lamp(7, UP))
+        self.assertIn("REQUEST_REJECTED", self.event_kinds())
+
+    def test_f_fir_01_existing_requests_are_not_assigned_while_suspended(self):
+        self.take_out_of_service(1, 2, 3, 4)
+        self.press(9, DOWN)
+        self.dispatcher.suspend("fire alarm")
+        self.cabs[1].in_service = True
+        self.changed(1)
+        self.assertIsNone(self.assigned(9, DOWN))
+
+    def test_f_fir_02_cancel_all_switches_lamps_off_and_takes_calls_back(self):
+        """Acceptance: requests cancelled, not reported as served, lamps off."""
+        self.press(7, UP)
+        self.press(12, DOWN)
+        holder = self.assigned(7, UP)
+        self.assertEqual(self.dispatcher.cancel_all("fire alarm"), 2)
+        self.assertEqual(self.dispatcher.active_requests(), [])
+        self.assertFalse(self.hall_lamp(7, UP))
+        self.assertFalse(self.hall_lamp(12, DOWN))
+        self.assertIn((7, UP), self.cabs[holder].cancelled)
+        self.assertNotIn("REQUEST_SERVED", self.event_kinds())
+        self.assertEqual(self.event_kinds().count("REQUEST_CANCELLED"), 2)
+
+    def test_f_sys_07_cancelled_requests_are_not_restored_on_resume(self):
+        self.press(7, UP)
+        self.dispatcher.suspend("Turn OFF")
+        self.dispatcher.cancel_all("Turn OFF")
+        self.dispatcher.resume("Turn ON")
+        self.assertIsNone(self.dispatcher.request(7, UP))
+
+    def test_f_sys_03_requests_are_accepted_again_after_resume(self):
+        self.dispatcher.suspend("Turn OFF")
+        self.dispatcher.resume("Turn ON")
+        self.assertIsNotNone(self.press(3, UP))
+        self.assertIsNotNone(self.assigned(3, UP))
+
+
 class DecisionTest(DispatcherTestCase):
 
     def test_decision_q21_cab_with_an_assignment_is_not_idle(self):
