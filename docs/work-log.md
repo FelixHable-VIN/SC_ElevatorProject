@@ -30,19 +30,21 @@ full suite on every push and every PR; `main` has never been red.
 | 12 Nov | #5 | `be2c73b` WP-4: floor access control (F-ACC-01…13, N-SEC-02/03) | Minh Hien |
 | 13 Nov | #6 | `7f38fd7` Stage 4: safety guard, cab faults, sensor failures (N-SAF, F-FLT, F-SEN) | Cao Xuan Cuong |
 | 13 Nov | #7 | Housekeeping: architecture rules as tests, duplicate test file removed, this log | Felix |
+| 13 Nov | #8 | `ec/conditions.py`: Table 3.5 precedence, fire recall, overload, passenger alarm (F-EM, F-FIR, F-OVL, F-ALM) | Felix |
 
 ### State at 13 Nov
 
-288 tests, 0 failures, 2 deliberate skips (rush hour, see D-2).
+364 tests, 0 failures, 2 deliberate skips (rush hour, see D-6).
 
 Merged: `clock`, `config`, `signals`, `equipment`, `simulator`,
 `recorder`, `render`, `doors`, `dispatcher`, `access`, `safety`.
+In review: `conditions`.
 
-Not yet written: `cab`, `conditions`, `controller`, `eventlog`.
+Not yet written: `cab`, `controller`, `eventlog`.
 
-No module imports another controller module. Four finished packages, no
-integration between them yet — `cab.py` is the missing piece that lets
-them be wired together.
+`cab.py` is the one blocking item. Until it exists there is no passenger
+journey to run end to end, and `dispatcher`, `safety` and `conditions`
+stay libraries that nothing calls.
 
 ---
 
@@ -149,6 +151,36 @@ Questions 9–20 (access control), 21–26 (dispatching) and 27–36 (safety)
 in `docs/open-questions.md` each carry the decision taken alongside the
 question. They are not repeated here; the report cites that file.
 
+**D-17 · `conditions.py` decides, it does not drive**
+*13 Nov.* Cancelling requests, travelling to the recall floor and
+opening doors are callbacks supplied at construction, in the same style
+as `safety.py`. Nothing in the module imports `cab.py`, so the whole of
+Table 3.5 and fire recall were written and tested before `cab.py`
+existed. What the tests verify is every decision; actually reaching the
+recall floor is `cab.py`'s own test.
+
+**D-18 · Fire is not a movement-inhibiting condition**
+Rank 1 blocks movement; rank 2 redirects it. Fire recall needs the cab
+to move, so the fire state is deliberately absent from the inhibitor
+that `conditions.py` hands to the safety monitor. F-EM-02 is satisfied
+the other way round: a rank-1 condition blocks recall, which is why a
+faulted or overloaded cab shows FIRE RECALL BLOCKED instead of moving.
+
+**D-19 · The abnormal load condition of F-OVL-03 is latched by `safety.py`**
+F-OVL-03 needs a latch cleared only by a staff reset, but the SRS fault
+taxonomy has no load fault (question 38). Rather than build a second
+latch mechanism, `conditions.py` holds the condition and also reports it
+to `safety.py` as an equipment fault, so the existing latch, staff alert
+and reset path apply. This was the one Vital requirement that no module
+implemented before (`doors.py` covers F-DR-09 at a floor, `safety.py`
+only refuses to move an overloaded cab).
+
+**D-20 · The alarm bell is silent without power**
+F-ALM-01 says "whenever the EC and Alarm Bell are powered" and the SRS
+does not say whether the bell is powered between main power loss and
+backup power on (question 39). We treat it as unpowered, because
+recording an alarm that may not have sounded is the worse failure.
+
 ### Process
 
 **D-15 · Tests are named after the acceptance criterion they verify**
@@ -172,15 +204,25 @@ merge. No direct pushes to `main`.
 
 ### Not yet started
 
-- `ec/conditions.py` — Table 3.5 precedence, fire recall, overload,
-  passenger alarm. F-OVL-03 (overload reported while the cab is moving)
-  is implemented nowhere today; `doors.py` covers F-DR-09 at a floor and
-  `safety.py` only refuses to move an overloaded cab.
 - `ec/controller.py` — event routing, Turn ON/OFF, mode switching. The
   wiring it must perform is written out in the `ec/safety.py` docstring.
 - `ec/eventlog.py` — append-only log with a hash chain, staff alerts.
 - The SRS review report.
 - Demo trace replay and slides.
+
+### Overlaps to settle when `cab.py` and `controller.py` land
+
+- **The alarm bell.** F-CAB-27 sits in WP-1's display block, F-ALM-01…02
+  in WP-5. `conditions.py` owns the button and the bell today, because
+  F-ALM-01 requires it during emergency handling. `cab.py` should not
+  implement it a second time.
+- **The cab message display.** Four messages, three modules, and a
+  precedence rule (F-CAB-26) that names only three of them
+  (questions 36, 41). A single arbiter belongs in `controller.py`.
+- **Observer order.** Every equipment signal must reach `safety.py`
+  first and `conditions.py` second, so no decision is taken on a safety
+  picture the monitor has not seen. The controller's fan-out must
+  preserve that order.
 
 ### Questions Group 1 have not answered
 

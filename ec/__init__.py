@@ -14,6 +14,7 @@ on ``equipment.ElevatorEquipment`` and ``equipment.EquipmentObserver``.
 """
 
 from .clock import SimulationClock
+from .conditions import ConditionsController, Rank
 from .config import Config, ConfigurationError
 from .dispatcher import CabView, Dispatcher, ElevatorRequest
 from .doors import DoorController
@@ -37,6 +38,8 @@ from .simulator import EquipmentSimulator
 
 __all__ = [
     "SimulationClock",
+    "ConditionsController",
+    "Rank",
     "Config",
     "ConfigurationError",
     "CabView",
