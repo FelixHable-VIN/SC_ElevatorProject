@@ -15,3 +15,6 @@ htmlcov/
 
 # Personal Claude Code context (per member / per branch)
 CLAUDE.local.md
+
+# Generated replay page (python3 -m ui.build_replay)
+ui/out/

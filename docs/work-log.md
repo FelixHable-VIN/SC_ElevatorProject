@@ -34,6 +34,7 @@ full suite on every push and every PR; `main` has never been red.
 | 13 Nov | #9 | `safety.py`: `report_fault(source=, trigger=)` for latches with a live cause | Cao Xuan Cuong |
 | 13 Nov | #10 | `ec/cab.py`: Pending Queue, travel, stopping, displays (F-CAB) | Nhan |
 | 13 Nov | — | `controller.py`, `eventlog.py`; recall and Turn OFF in `cab.py`; suspend / cancel_all in `dispatcher.py` (in review) | Cao Xuan Cuong |
+| 14 Nov | #11 | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
 
 ### State at 13 Nov (evening)
 
@@ -226,7 +227,9 @@ merge. No direct pushes to `main`.
 ### Not yet started
 
 - The SRS review report.
-- Demo trace replay and slides (`demo.py` is still the Stage 1 script).
+- Slides. The trace replay exists (`ui/`, D-8); `ui/demo_system.py`
+  still does its own module wiring and can now be switched to
+  `ElevatorController`.
 
 ### Overlaps settled
 
