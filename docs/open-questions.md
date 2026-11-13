@@ -640,12 +640,17 @@ a latched condition. The equipment fault list of DEC-21 and the fault
 handling of F-FLT-01 to F-FLT-09 contain no load fault, so there is no
 defined kind for it to latch as.
 
-*Our decision:* `conditions.py` holds the abnormal-load condition itself
-and additionally reports it to `safety.py` as an equipment fault, so
-that the existing latch, alert and staff-reset machinery applies without
-a second implementation. The detail text names F-OVL-03. Verified by
-`test_f_ovl_03_the_condition_is_handed_to_the_safety_latches` and
-`test_f_ovl_03_a_staff_reset_is_required`.
+*Our decision:* the condition is latched **once**, in `safety.py`.
+`conditions.py` reports it with `report_fault(..., source="ABNORMAL_LOAD",
+trigger=<cab still overloaded>)` and reads it back with
+`fault_latched()`, so the existing latch, alert and staff-reset machinery
+applies and a staff reset is refused while the cab is still overloaded
+(N-SAF-07). An earlier version held a second copy in `conditions.py`; a
+reset cleared the copy in `safety.py` first and briefly reported the cab
+available while the other copy still refused to move it (PR #8 review,
+B3). Verified by `test_f_ovl_03_one_latch_held_by_safety`,
+`test_f_ovl_03_reset_while_still_overloaded_keeps_the_cab_out` and
+`test_f_ovl_03_one_reset_after_the_load_drops_releases_both`.
 
 ## 39. Is the Alarm Bell powered between main power loss and backup power on
 
@@ -675,16 +680,18 @@ open and `doors.py` owns the button. Flagged so that WP-1 and WP-6 do
 not each assume the other handles it. No behaviour was implemented on
 this reading.
 
-## 41. Message precedence covers three messages, four exist
+## 41. Message precedence covers three messages, many more exist
 
-F-CAB-26 names three cab messages and gives OVERLOAD precedence. Two
-more exist: "FIRE RECALL BLOCKED" (F-FIR-07) and
+F-CAB-26 names three cab messages and gives OVERLOAD precedence. The
+implementation has more: "FIRE RECALL BLOCKED" (F-FIR-07),
 "OUT OF SERVICE - PRESS ALARM FOR ASSISTANCE" (F-FLT-05, F-ALM-03,
-question 36). Three modules now write to one display.
+question 36), "please clear the doorway" (F-DR-07), "floor not
+permitted" (F-CAB-02) and three card messages (F-ACC-03, F-ACC-04,
+F-ACC-12). Four modules write them: `access.py`, `doors.py`,
+`safety.py` and `conditions.py`.
 
 *Our decision:* within `conditions.py`, OVERLOAD outranks FIRE RECALL
-BLOCKED, following the F-CAB-26 rule. A single arbiter for the cab
-message display belongs in `controller.py` (WP-6); until it exists each
-module writes only its own message and clears it when its own condition
-ends. Verified by
+BLOCKED, following the F-CAB-26 rule. The cab message display has one
+arbiter, the per-cab message priority in `cab.py`; `controller.py`
+routes every module's message into it. Verified by
 `test_f_fir_07_overload_outranks_the_fire_message`.

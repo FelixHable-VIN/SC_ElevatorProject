@@ -169,9 +169,9 @@ faulted or overloaded cab shows FIRE RECALL BLOCKED instead of moving.
 **D-19 · The abnormal load condition of F-OVL-03 is latched by `safety.py`**
 F-OVL-03 needs a latch cleared only by a staff reset, but the SRS fault
 taxonomy has no load fault (question 38). Rather than build a second
-latch mechanism, `conditions.py` holds the condition and also reports it
-to `safety.py` as an equipment fault, so the existing latch, staff alert
-and reset path apply. This was the one Vital requirement that no module
+latch mechanism, `conditions.py` reports it to `safety.py` with
+`source="ABNORMAL_LOAD"` and a trigger (cab still overloaded), and reads
+it back with `fault_latched()`. One latch, one reset (PR #8 review, B3). This was the one Vital requirement that no module
 implemented before (`doors.py` covers F-DR-09 at a floor, `safety.py`
 only refuses to move an overloaded cab).
 

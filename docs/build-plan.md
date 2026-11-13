@@ -81,7 +81,7 @@ The clock sits underneath all of it: the simulator schedules every sensor report
 | safety.py     | Movement guard, faults, sensor failure   | N-SAF, F-FLT, F-SEN  | done   |
 | dispatcher.py | Which cab serves which hall call         | F-DSP-01–15          | done   |
 | access.py     | Credentials and permitted floors         | F-ACC-01–13          | done   |
-| conditions.py | Overriding conditions, fire recall       | F-EM, F-FIR, F-OVL   | done    |
+| conditions.py | Overriding conditions, fire recall       | F-EM, F-FIR, F-OVL   | done   |
 | eventlog.py   | Append-only log, staff alerts            | N-SEC-04/05          | WP-6   |
 | controller.py | Event routing, modes, precedence         | F-SYS, F-MOD         | WP-6   |
 

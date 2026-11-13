@@ -15,6 +15,7 @@ from typing import List, Optional, Tuple
 
 from ec.clock import SimulationClock
 from ec.conditions import (
+    ABNORMAL_LOAD,
     MESSAGE_FIRE_RECALL_BLOCKED,
     MESSAGE_OVERLOAD,
     ConditionsController,
@@ -53,17 +54,15 @@ class ConditionsTestCase(unittest.TestCase):
         self.cancelled: List[str] = []
         self.faults: List[Tuple[int, FaultKind, str]] = []
         self.available = {cab: True for cab in self.config.ALL_CAB_IDS}
-        self.blocked = {cab: None for cab in self.config.ALL_CAB_IDS}
 
         self.conditions = ConditionsController(
             self.clock, self.equipment, self.config,
             cab_available=lambda c: self.available[c],
-            movement_blocked=lambda c: self.blocked[c],
             suspend_ordinary=lambda a, r: self.suspended.append((a, r)),
             cancel_ordinary_requests=lambda r: self.cancelled.append(r),
             recall_cab=lambda c, f: self.recalled.append((self.clock.now, c, f)),
             open_doors=lambda c: self.opened.append(c),
-            report_fault=lambda c, k, d: self.faults.append((c, k, d)),
+            report_fault=lambda c, k, d, **extra: self.faults.append((c, k, d)),
             is_staff=lambda cred: cred == STAFF_CARD,
         )
         self.sim.set_observer(self.conditions)
@@ -102,7 +101,8 @@ class TestFEM01(ConditionsTestCase):
         self.conditions.on_staff_reset(None, STAFF_CARD)
         self.assertFalse(self.conditions.fire_override)
         self.assertFalse(self.available[2])
-        self.assertIs(self.conditions.governing_rank(2), Rank.ORDINARY)
+        self.assertIs(self.conditions.governing_rank(2), Rank.MOVEMENT_INHIBITED)
+        self.assertIs(self.conditions.governing_rank(1), Rank.ORDINARY)
 
     def test_f_em_01_overload_and_fire_are_held_separately(self):
         self.conditions.on_load(3, 1050.0, True)
@@ -196,6 +196,14 @@ class TestFEM06(ConditionsTestCase):
             self.conditions.request_staff_mode(2, OperatingMode.SERVICE))
         self.assertIn("STAFF_MODE_REJECTED", self.kinds())
 
+    def test_f_em_06_a_mode_request_during_a_safety_fault_is_rejected(self):
+        """Acceptance, literally: "Request AUTO during an active fault"."""
+        self.assertTrue(self.conditions.request_staff_mode(2, OperatingMode.SERVICE))
+        self.available[2] = False                      # fault latched in safety.py
+        self.assertFalse(self.conditions.request_staff_mode(2, OperatingMode.AUTO))
+        self.available[2] = True                       # fault cleared and reset
+        self.assertIs(self.conditions.mode(2), OperatingMode.SERVICE)
+
     def test_f_em_06_the_rejected_request_does_not_resume_later(self):
         """Acceptance: clear the condition; the request does not apply itself."""
         self.conditions.on_load(2, 1050.0, True)
@@ -229,13 +237,26 @@ class TestPrecedence(ConditionsTestCase):
     def test_rank_2_beats_power_turn_off_and_modes(self):
         self.conditions.on_fire_alarm(True)
         self.conditions.on_power_event(PowerEvent.MAIN_POWER_LOST)
+        self.conditions.on_power_event(PowerEvent.BACKUP_POWER_ON)
         self.conditions.set_turned_off(True)
         self.assertIs(self.conditions.governing_rank(1), Rank.FIRE)
 
     def test_rank_3_beats_turn_off_and_modes(self):
         self.conditions.on_power_event(PowerEvent.MAIN_POWER_LOST)
+        self.conditions.on_power_event(PowerEvent.BACKUP_POWER_ON)
         self.conditions.set_turned_off(True)
         self.assertIs(self.conditions.governing_rank(1), Rank.POWER)
+
+    def test_rank_1_includes_insufficient_power(self):
+        """Table 3.5: no main and no backup power is rank 1, not rank 3."""
+        self.conditions.on_power_event(PowerEvent.MAIN_POWER_LOST)
+        self.assertIs(self.conditions.governing_rank(1), Rank.MOVEMENT_INHIBITED)
+
+    def test_rank_1_includes_conditions_held_by_safety(self):
+        """B2: a fault latched in safety.py is rank 1 here too."""
+        self.available[3] = False
+        self.assertIs(self.conditions.governing_rank(3), Rank.MOVEMENT_INHIBITED)
+        self.assertFalse(self.conditions.ordinary_service_allowed(3))
 
     def test_rank_4_beats_modes(self):
         self.conditions.request_staff_mode(1, OperatingMode.HOLD)
@@ -612,6 +633,179 @@ class TestFALM02(ConditionsTestCase):
         self.conditions.on_fire_alarm(False)
         self.conditions.on_alarm_button(2, True)
         self.assertTrue(self.conditions.fire_override)
+
+
+# ======================================================================
+# F-FIR-03 / F-FIR-07 while the alarm lasts (review S1)
+# ======================================================================
+
+class TestRecallReevaluation(ConditionsTestCase):
+
+    def test_f_fir_03_an_overloaded_cab_is_recalled_once_the_load_drops(self):
+        self.conditions.on_load(5, 1050.0, True)
+        self.conditions.on_fire_alarm(True)
+        self.assertNotIn(5, self.recalled_cabs())
+        self.conditions.on_load(5, 600.0, True)
+        self.assertIn(5, self.recalled_cabs())
+        self.assertFalse(self.conditions.recall_blocked(5))
+        self.assertEqual(self.message(5), "")
+
+    def test_f_fir_03_a_cab_reset_during_the_alarm_is_recalled(self):
+        self.available[2] = False
+        self.conditions.on_fire_alarm(True)
+        self.assertTrue(self.conditions.recall_blocked(2))
+        self.available[2] = True                       # repaired and reset
+        self.conditions.on_cab_availability(2, True)
+        self.assertIn(2, self.recalled_cabs())
+
+    def test_f_fir_07_a_cab_that_faults_during_recall_is_blocked(self):
+        self.conditions.on_stopped(3, 12, True)
+        self.conditions.on_fire_alarm(True)
+        self.assertIn(3, self.recalled_cabs())
+        self.available[3] = False
+        self.conditions.on_cab_availability(3, False)
+        self.assertTrue(self.conditions.recall_blocked(3))
+        self.assertEqual(self.message(3), MESSAGE_FIRE_RECALL_BLOCKED)
+
+    def test_f_fir_07_a_cab_already_parked_is_not_re_blocked(self):
+        self.conditions.on_fire_alarm(True)            # every cab at B1, not 1
+        self.conditions.on_stopped(1, RECALL_FLOOR, True)
+        self.available[1] = False
+        self.conditions.on_cab_availability(1, False)
+        self.assertFalse(self.conditions.recall_blocked(1))
+
+    def test_no_recall_outside_fire_handling(self):
+        self.conditions.on_cab_availability(2, True)
+        self.conditions.on_load(2, 1050.0, True)
+        self.conditions.on_load(2, 500.0, True)
+        self.assertEqual(self.recalled, [])
+
+
+class TestReviewMinors(ConditionsTestCase):
+
+    def test_m1_a_rejected_reset_at_a_cab_is_left_to_safety(self):
+        """One event, one record: safety.py records a rejected cab reset."""
+        self.conditions.on_staff_reset(2, "RESIDENT-7")
+        self.assertNotIn("STAFF_RESET_REJECTED", self.kinds())
+
+    def test_f_alm_01_a_release_without_power_still_silences_the_bell(self):
+        self.conditions.on_alarm_button(2, True)
+        self.conditions.on_power_event(PowerEvent.MAIN_POWER_LOST)
+        self.conditions.on_alarm_button(2, False)
+        self.assertFalse(self.sim.bells.get(2, False))
+
+    def test_mode_is_read_from_cab_py_when_wired(self):
+        modes = {c: OperatingMode.AUTO for c in self.config.ALL_CAB_IDS}
+        conditions = ConditionsController(
+            self.clock, self.equipment, self.config, mode_of=lambda c: modes[c])
+        self.assertTrue(conditions.request_staff_mode(2, OperatingMode.HOLD))
+        self.assertIs(conditions.mode(2), OperatingMode.AUTO,
+                      "the gate does not store a mode the cab has not applied")
+        modes[2] = OperatingMode.HOLD
+        self.assertIs(conditions.governing_rank(2), Rank.STAFF_MODE)
+
+
+# ======================================================================
+# Wired to the real SafetyMonitor, as the controller does (review B1-B3)
+# ======================================================================
+
+class TestWiredWithSafety(unittest.TestCase):
+    """conditions.py and safety.py exactly as the module docstring wires them."""
+
+    def setUp(self):
+        self.clock = SimulationClock()
+        self.config = Config()
+        self.sim = EquipmentSimulator(
+            self.clock, self.config, start_floors={1: 7, 2: 12}, heartbeat=True)
+        self.recalled: List[int] = []
+        holder = {}
+        self.monitor = SafetyMonitor(
+            self.clock, self.sim, self.config,
+            is_staff=lambda c: c == STAFF_CARD,
+            inhibitor=lambda c: holder["conditions"].inhibitor(c),
+            on_availability_change=lambda c, a: holder["conditions"].on_cab_availability(c, a),
+        )
+        self.conditions = ConditionsController(
+            self.clock, self.monitor.guard, self.config,
+            cab_available=self.monitor.is_available,
+            recall_cab=lambda c, f: self.recalled.append(c),
+            report_fault=self.monitor.report_fault,
+            abnormal_load_latched=lambda c: self.monitor.fault_latched(c, ABNORMAL_LOAD),
+            is_staff=lambda c: c == STAFF_CARD,
+        )
+        holder["conditions"] = self.conditions
+        monitor, conditions = self.monitor, self.conditions
+
+        class Fan:
+            def __getattr__(self, name):
+                handlers = [getattr(t, name) for t in (monitor, conditions)
+                            if hasattr(t, name)]
+
+                def call(*args, **kwargs):
+                    for handler in handlers:
+                        handler(*args, **kwargs)
+                return call
+
+        self.sim.set_observer(Fan())
+        self.clock.advance(1.0)
+
+    def overload_while_moving(self, cab_id=3):
+        self.sim.move_up(cab_id)
+        self.clock.advance(3.0)
+        self.sim.set_load(cab_id, 1050.0)
+        self.clock.advance(1.0)
+
+    def test_f_fir_03_doors_open_or_moving_down_do_not_block_recall(self):
+        """B1: only fault, overload or insufficient power block recall."""
+        self.sim.open_doors(1)
+        self.clock.advance(5.0)
+        self.sim.move_down(2)
+        self.clock.advance(2.0)
+        self.sim.set_fire_alarm(True)
+        self.assertEqual(sorted(self.recalled), [1, 2, 3, 4, 5])
+        self.assertFalse(self.conditions.recall_blocked(1))
+        self.assertFalse(self.conditions.recall_blocked(2))
+
+    def test_f_em_06_a_mode_request_during_emergency_stop_is_rejected(self):
+        """B2: rank 1 held by safety.py reaches the F-EM-06 gate."""
+        self.sim.set_emergency_stop(4, True)
+        self.assertIs(self.conditions.governing_rank(4), Rank.MOVEMENT_INHIBITED)
+        self.assertFalse(self.conditions.request_staff_mode(4, OperatingMode.SERVICE))
+        self.assertFalse(self.conditions.ordinary_service_allowed(4))
+
+    def test_f_fir_07_emergency_stop_blocks_recall(self):
+        self.sim.set_emergency_stop(4, True)
+        self.sim.set_fire_alarm(True)
+        self.assertNotIn(4, self.recalled)
+        self.assertTrue(self.conditions.recall_blocked(4))
+
+    def test_f_ovl_03_one_latch_held_by_safety(self):
+        """B3: the abnormal load latch lives in safety.py only."""
+        self.overload_while_moving()
+        self.assertTrue(self.monitor.fault_latched(3, ABNORMAL_LOAD))
+        self.assertTrue(self.conditions.abnormal_load(3))
+        self.assertEqual(self.conditions._abnormal_load[3], False,
+                         "no second copy when safety.py is wired")
+
+    def test_f_ovl_03_reset_while_still_overloaded_keeps_the_cab_out(self):
+        self.overload_while_moving()
+        self.sim.staff_reset(3, STAFF_CARD)
+        self.assertTrue(self.monitor.fault_latched(3, ABNORMAL_LOAD))
+        self.assertFalse(self.monitor.is_available(3))
+        self.assertIsNotNone(self.conditions.inhibitor(3))
+
+    def test_f_ovl_03_one_reset_after_the_load_drops_releases_both(self):
+        self.overload_while_moving()
+        self.sim.set_load(3, 500.0)
+        self.clock.advance(1.0)
+        self.assertIsNotNone(self.monitor.move_blocked_reason(3, Direction.UP),
+                             "travel does not resume without a reset")
+        self.sim.staff_reset(3, STAFF_CARD)
+        self.clock.advance(0.5)
+        self.assertFalse(self.monitor.fault_latched(3, ABNORMAL_LOAD))
+        self.assertTrue(self.monitor.is_available(3))
+        self.assertIsNone(self.conditions.inhibitor(3))
+        self.assertIs(self.conditions.governing_rank(3), Rank.ORDINARY)
 
 
 # ======================================================================

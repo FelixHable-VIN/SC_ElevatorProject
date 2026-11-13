@@ -33,20 +33,30 @@ Wiring, done by the controller (WP-6)::
     conditions = ConditionsController(
         clock, monitor.guard, config,
         cab_available=monitor.is_available,             # rank 1, safety.py
-        movement_blocked=lambda c: monitor.move_blocked_reason(c, Direction.UP),
         suspend_ordinary=...,                           # cab.py + dispatcher
         cancel_ordinary_requests=...,                   # F-FIR-02
-        recall_cab=...,                                 # F-FIR-03, cab.py
-        open_doors=lambda c: doors[c].open_for_service(),
+        recall_cab=lambda c, f: cabs[c].recall(f),      # F-FIR-03, cab.py
+        open_doors=lambda c: cabs[c].doors.open_for_service(),
         report_fault=monitor.report_fault,              # F-OVL-03 latch
+        abnormal_load_latched=lambda c: monitor.fault_latched(c, ABNORMAL_LOAD),
+        mode_of=lambda c: cabs[c].mode,                 # cab.py owns the mode
         is_staff=access.is_staff,                       # F-FIR-08
         record=eventlog.append,
     )
     monitor_inhibitor = conditions.inhibitor            # pass to SafetyMonitor
+    # and from SafetyMonitor's on_availability_change:
+    conditions.on_cab_availability(cab_id, available)   # F-FIR-03 retry
 
 Every :class:`EquipmentObserver` signal must reach ``safety.py`` first
 and this module second, so that a decision here is never taken on a
 safety picture the monitor has not seen yet.
+
+Rank 1 is read from both modules: this module's own overload state,
+``cab_available`` (every latch, fault and invalid signal in
+``safety.py``) and power. The abnormal load latch of F-OVL-03 is held
+once, in ``safety.py``, and read back through ``abnormal_load_latched``
+(question 38). Without that hook — unit tests, or no safety monitor —
+this module keeps the latch itself.
 
 Where the SRS left room we decided, and recorded the question in
 ``docs/open-questions.md`` (questions 37 to 41).
@@ -76,6 +86,9 @@ from .signals import (
 MESSAGE_FIRE_RECALL_BLOCKED = "FIRE RECALL BLOCKED"      # F-FIR-07
 MESSAGE_OVERLOAD = "OVERLOAD"                            # F-DR-09, F-CAB-26
 
+#: The ``source`` under which the F-OVL-03 latch is reported to safety.py.
+ABNORMAL_LOAD = "ABNORMAL_LOAD"
+
 
 class Rank(IntEnum):
     """Table 3.5. A lower number overrides every higher one."""
@@ -98,12 +111,13 @@ class ConditionsController(EquipmentObserver):
         config: Optional[Config] = None,
         *,
         cab_available: Optional[Callable[[int], bool]] = None,
-        movement_blocked: Optional[Callable[[int], Optional[str]]] = None,
         suspend_ordinary: Optional[Callable[[bool, str], None]] = None,
         cancel_ordinary_requests: Optional[Callable[[str], None]] = None,
         recall_cab: Optional[Callable[[int, int], None]] = None,
         open_doors: Optional[Callable[[int], object]] = None,
-        report_fault: Optional[Callable[[int, FaultKind, str], None]] = None,
+        report_fault: Optional[Callable[..., None]] = None,
+        abnormal_load_latched: Optional[Callable[[int], bool]] = None,
+        mode_of: Optional[Callable[[int], OperatingMode]] = None,
         is_staff: Optional[Callable[[str], bool]] = None,
         record: Optional[Callable[[SafetyRecord], None]] = None,
     ) -> None:
@@ -114,7 +128,6 @@ class ConditionsController(EquipmentObserver):
         # Without a safety view every cab looks healthy; the controller
         # always supplies one. The defaults keep unit tests short.
         self._cab_available = cab_available or (lambda cab_id: True)
-        self._movement_blocked = movement_blocked or (lambda cab_id: None)
 
         self._suspend_ordinary = suspend_ordinary or (lambda active, reason: None)
         self._cancel_ordinary_requests = cancel_ordinary_requests or (
@@ -123,8 +136,12 @@ class ConditionsController(EquipmentObserver):
         self._recall_cab = recall_cab or (lambda cab_id, floor: None)
         self._open_doors = open_doors or (lambda cab_id: None)
         self._report_fault = report_fault or (
-            lambda cab_id, kind, detail: None
+            lambda cab_id, kind, detail, **extra: None
         )
+        # B3 / question 38: one latch, held by safety.py, read back here.
+        self._abnormal_load_latched = abnormal_load_latched
+        # cab.py owns the operating mode; without it this module keeps one.
+        self._mode_of = mode_of
         # Fail secure: without a staff check no reset is ever authorised.
         self._is_staff = is_staff or (lambda credential_id: False)
         self._record_sink = record or (lambda rec: None)
@@ -151,7 +168,7 @@ class ConditionsController(EquipmentObserver):
 
         # --- rank 1 share: overload ---------------------------------
         self._overloaded: Dict[int, bool] = {}
-        #: F-OVL-03: overload seen while moving, latched until staff reset.
+        #: F-OVL-03, only when no ``abnormal_load_latched`` hook is given.
         self._abnormal_load: Dict[int, bool] = {}
         self._moving: Dict[int, bool] = {}
         self._floor: Dict[int, Optional[int]] = {}
@@ -181,7 +198,7 @@ class ConditionsController(EquipmentObserver):
         never clears them.
         """
         self._check_cab(cab_id)
-        if self._movement_inhibited(cab_id) is not None:
+        if self.rank1_reason(cab_id) is not None:
             return Rank.MOVEMENT_INHIBITED
         if self.fire_alarm_active or self.fire_override:
             return Rank.FIRE
@@ -189,9 +206,26 @@ class ConditionsController(EquipmentObserver):
             return Rank.POWER
         if self.turned_off:
             return Rank.TURNED_OFF
-        if self._mode[cab_id] is not OperatingMode.AUTO:
+        if self.mode(cab_id) is not OperatingMode.AUTO:
             return Rank.STAFF_MODE
         return Rank.ORDINARY
+
+    def rank1_reason(self, cab_id: int) -> Optional[str]:
+        """Every rank-1 condition of Table 3.5 in force for this cab, or None.
+
+        Own overload state, everything ``safety.py`` holds (latches,
+        faults, invalid or missing signals: ``cab_available``), and no
+        power at all. Main power lost with backup power on is rank 3.
+        """
+        self._check_cab(cab_id)
+        mine = self._movement_inhibited(cab_id)
+        if mine is not None:
+            return mine
+        if not (self.main_power or self.backup_power):
+            return "insufficient power"
+        if not self._cab_available(cab_id):
+            return "cab is unavailable (fault or invalid safety signals)"
+        return None
 
     def ordinary_service_allowed(self, cab_id: int) -> bool:
         """True only at rank 6 — the recovery rule under Table 3.5."""
@@ -219,9 +253,15 @@ class ConditionsController(EquipmentObserver):
         self._check_cab(cab_id)
         if self._overloaded[cab_id]:
             return "cab overloaded (F-OVL-02)"
-        if self._abnormal_load[cab_id]:
+        if self.abnormal_load(cab_id):
             return "abnormal load condition latched (F-OVL-03)"
         return None
+
+    def abnormal_load(self, cab_id: int) -> bool:
+        """F-OVL-03: the latched abnormal load condition, wherever it is held."""
+        if self._abnormal_load_latched is not None:
+            return bool(self._abnormal_load_latched(cab_id))
+        return self._abnormal_load.get(cab_id, False)
 
     def recall_target(self, cab_id: int) -> Optional[int]:
         """FIRE RECALL FLOOR while fire handling is in force, else None."""
@@ -241,7 +281,7 @@ class ConditionsController(EquipmentObserver):
 
     def _movement_inhibited(self, cab_id: int) -> Optional[str]:
         """The rank-1 conditions this module holds."""
-        if self._abnormal_load.get(cab_id):
+        if self.abnormal_load(cab_id):
             return "abnormal load condition, staff reset required (F-OVL-03)"
         if self._overloaded.get(cab_id):
             return "load above MAXIMUM WEIGHT (F-OVL-02)"
@@ -265,16 +305,22 @@ class ConditionsController(EquipmentObserver):
         if overloaded and self._moving[cab_id]:
             # F-OVL-03: not an ordinary overload. Stop, inhibit, latch.
             self.equipment.stop(cab_id)
-            self._abnormal_load[cab_id] = True
+            if self._abnormal_load_latched is None:
+                self._abnormal_load[cab_id] = True
             detail = (
                 f"cab {cab_id}: overload reported while moving "
                 f"({kg:.0f} kg > MAXIMUM WEIGHT); travel inhibited until "
                 "the condition is resolved and staff reset (F-OVL-03)"
             )
             self._record("ABNORMAL_LOAD", cab_id, detail)
-            # safety.py keeps the latch and the staff-reset machinery
-            # (question 38: the SRS fault taxonomy has no load fault).
-            self._report_fault(cab_id, FaultKind.EQUIPMENT_FAULT, detail)
+            # safety.py keeps the one latch and the staff-reset machinery
+            # (question 38: the SRS fault taxonomy has no load fault). The
+            # trigger keeps it latched for as long as the cab is overloaded.
+            self._report_fault(
+                cab_id, FaultKind.EQUIPMENT_FAULT, detail,
+                source=ABNORMAL_LOAD,
+                trigger=lambda: self._overloaded[cab_id],
+            )
         elif overloaded:
             self._record("OVERLOAD", cab_id,
                          f"cab {cab_id}: overloaded at "
@@ -286,6 +332,7 @@ class ConditionsController(EquipmentObserver):
             self._record("OVERLOAD_CLEARED", cab_id,
                          f"cab {cab_id}: load back within MAXIMUM WEIGHT "
                          f"({kg:.0f} kg)")
+        self._reevaluate_recall(cab_id)
         self._refresh(cab_id)
 
     # ==================================================================
@@ -346,18 +393,37 @@ class ConditionsController(EquipmentObserver):
         self._recall_cab(cab_id, target)
 
     def _recall_blocked_reason(self, cab_id: int) -> Optional[str]:
-        """F-FIR-07: fault, overload or insufficient power."""
-        mine = self._movement_inhibited(cab_id)
-        if mine is not None:
-            return mine
-        if not (self.main_power or self.backup_power):
-            return "insufficient power"
-        if not self._cab_available(cab_id):
-            return "cab is unavailable (fault or invalid safety signals)"
-        blocked = self._movement_blocked(cab_id)
-        if blocked is not None and not self._at_recall_floor(cab_id):
-            return blocked
-        return None
+        """F-FIR-07: fault, overload or insufficient power — nothing else.
+
+        Open doors and travel in the other direction are not reasons:
+        closing the doors and stopping before a reversal (F-FIR-04) are
+        part of the recall trip that ``cab.py`` performs.
+        """
+        return self.rank1_reason(cab_id)
+
+    def _reevaluate_recall(self, cab_id: int) -> None:
+        """F-FIR-03 and F-FIR-07 for as long as fire handling lasts.
+
+        A blocked cab that has become healthy is recalled now; a cab that
+        loses its health before arriving becomes FIRE RECALL BLOCKED.
+        """
+        if not (self.fire_alarm_active or self.fire_override):
+            return
+        if self._recall_done[cab_id]:
+            return
+        reason = self._recall_blocked_reason(cab_id)
+        if reason is None and self._recall_blocked[cab_id]:
+            self._start_recall(cab_id)
+        elif reason is not None and not self._recall_blocked[cab_id]:
+            self._recall_blocked[cab_id] = True
+            self._recall_ordered[cab_id] = False
+            self._record("FIRE_RECALL_BLOCKED", cab_id, f"cab {cab_id}: {reason}")
+
+    def on_cab_availability(self, cab_id: int, available: bool) -> None:
+        """Called by the controller from SafetyMonitor's availability hook."""
+        self._check_cab(cab_id)
+        self._reevaluate_recall(cab_id)
+        self._refresh(cab_id)
 
     def _at_recall_floor(self, cab_id: int) -> bool:
         return (
@@ -397,13 +463,17 @@ class ConditionsController(EquipmentObserver):
             self.backup_power = False
         self._record("POWER", None, event.value)
         for cab_id in self.config.ALL_CAB_IDS:
+            self._reevaluate_recall(cab_id)
             self._refresh(cab_id)
 
     def set_turned_off(self, turned_off: bool) -> None:
         """Rank 4, set by the controller (WP-6) on Turn ON / Turn OFF.
 
         F-SYS-06: Turn OFF does not interrupt an active fire recall,
-        which is why fire sits above it in :meth:`governing_rank`.
+        which is why fire sits above it in :meth:`governing_rank`. When
+        the fire override is released while the system is OFF, the
+        ``suspend_ordinary(False, ...)`` callback still fires; the
+        controller keeps ordinary service off while it is OFF.
         """
         if turned_off == self.turned_off:
             return
@@ -427,12 +497,16 @@ class ConditionsController(EquipmentObserver):
                          f"cab {cab_id}: {mode.value} rejected, rank {int(rank)} "
                          f"({rank.name}) is in force; not queued (F-EM-06)")
             return False
-        self._mode[cab_id] = mode
-        self._record("STAFF_MODE", cab_id, f"cab {cab_id}: {mode.value}")
+        if self._mode_of is None:
+            self._mode[cab_id] = mode
+        self._record("STAFF_MODE", cab_id, f"cab {cab_id}: {mode.value} accepted")
         return True
 
     def mode(self, cab_id: int) -> OperatingMode:
+        """The cab's operating mode: from ``cab.py`` when wired, else our own."""
         self._check_cab(cab_id)
+        if self._mode_of is not None:
+            return self._mode_of(cab_id)
         return self._mode[cab_id]
 
     def on_mode_key(self, cab_id: int, mode: OperatingMode, at: float = 0.0) -> None:
@@ -451,8 +525,10 @@ class ConditionsController(EquipmentObserver):
         nothing: no movement, no door release, no fault cleared.
         """
         self._check_cab(cab_id)
-        if not (self.main_power or self.backup_power):
+        if pressed and not (self.main_power or self.backup_power):
             return                      # F-ALM-01: "whenever ... are powered"
+        # A release always goes out, so a bell that was ringing when the
+        # power dropped is not left on when it returns.
         self.equipment.set_alarm_bell(cab_id, pressed)
         if pressed:
             self._record("ALARM_BELL", cab_id,
@@ -477,19 +553,25 @@ class ConditionsController(EquipmentObserver):
         """
         credential = (credential_id or "").strip()
         if not credential or not self._is_staff(credential):
-            self._record("STAFF_RESET_REJECTED", cab_id,
-                         f"reset without a valid staff card "
-                         f"(credential {credential or '-'})")
+            # A rejected reset at a cab is recorded by safety.py; only the
+            # system-level reset is ours to record (one event, one record).
+            if cab_id is None:
+                self._record("STAFF_RESET_REJECTED", None,
+                             f"reset without a valid staff card "
+                             f"(credential {credential or '-'})")
             return
 
         if cab_id is None:
             self._release_fire_override(credential)
             for other in self.config.ALL_CAB_IDS:
+                self._reevaluate_recall(other)
                 self._refresh(other)
             return
 
         self._check_cab(cab_id)
-        if self._abnormal_load[cab_id]:
+        # With safety.py wired the abnormal load latch is cleared by its
+        # own reset handler, which the controller calls first.
+        if self._abnormal_load_latched is None and self._abnormal_load[cab_id]:
             if self._overloaded[cab_id]:
                 self._record("STAFF_RESET_KEPT", cab_id,
                              f"cab {cab_id}: abnormal load still present, "
@@ -499,6 +581,8 @@ class ConditionsController(EquipmentObserver):
                 self._record("ABNORMAL_LOAD_CLEARED", cab_id,
                              f"cab {cab_id}: cleared by {credential} (F-OVL-03)")
         self._release_fire_override(credential)
+        for other in self.config.ALL_CAB_IDS:
+            self._reevaluate_recall(other)
         self._refresh(cab_id)
 
     def _release_fire_override(self, credential: str) -> None:
@@ -571,7 +655,7 @@ class ConditionsController(EquipmentObserver):
     def _refresh(self, cab_id: int) -> None:
         """The one message this module owns (F-CAB-26, question 41)."""
         wanted = ""
-        if self._overloaded[cab_id] or self._abnormal_load[cab_id]:
+        if self._overloaded[cab_id] or self.abnormal_load(cab_id):
             wanted = MESSAGE_OVERLOAD                    # F-CAB-26 precedence
         elif self._recall_blocked[cab_id] and (
             self.fire_alarm_active or self.fire_override
