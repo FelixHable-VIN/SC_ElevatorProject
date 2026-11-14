@@ -247,9 +247,11 @@ class AccessControl:
     unlocks and messages are kept per cab.
 
     ``record`` receives one :class:`CheckRecord` per check (F-ACC-11);
-    WP-6 connects it to the event log. ``show_message`` writes to the cab
-    message display and defaults to ``equipment.set_cab_message``; WP-1 or
-    WP-6 can route it through the F-CAB-26 message precedence later.
+    ``controller.py`` connects it to ``EventLog.record_access_check``.
+    ``show_message`` writes a card message for a cab; ``controller.py``
+    routes it into the cab's message precedence (``Cab.set_access_message``,
+    F-CAB-26). It defaults to ``equipment.set_cab_message`` so the module
+    also runs on its own.
     """
 
     def __init__(

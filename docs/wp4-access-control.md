@@ -22,11 +22,31 @@ Existing modules used without changes: `ec/clock.py`, `ec/config.py`,
 
 ## [DEPENDENCIES]
 
-"Done" means the module exists in `main`. "Stub" means the tests stand in
-for a module that isn't built yet.
+Everything below is now in `main` (WP-1 `cab.py` and WP-6 `controller.py`,
+`eventlog.py` landed on 14 Nov). The unit tests still use `StubCab` to keep
+access control testable on its own; the integration tests at the end of
+`tests/test_access.py` run the same criteria through the real cabs and
+controller.
 
-| Req. | Depends on |
-|---|---|
+| Req. | Depends on | Status |
+|---|---|---|
+| F-ACC-01 | `Config.PUBLIC_FLOORS`; registration by `cab.py` | done, integration-tested |
+| F-ACC-02 | `SimulationClock.now_datetime()`; table loaded by `controller.py` | done |
+| F-ACC-03 | `Config.CARD_UNLOCK_TIME`, `SimulationClock.at()`, `play_card_tone`, cab message | done, integration-tested |
+| F-ACC-04 | `SimulationClock.at()` for the 3 s message; record to the event log | done |
+| F-ACC-05 | `cab.py` applies F-CAB-02 on a "no" from `is_selectable` | done, integration-tested |
+| F-ACC-06 | `SimulationClock.now_datetime()` | done, integration-tested |
+| F-ACC-07 | `cab.py` calls `on_doors_closing` when the doors enter Closing (question 15) | done, integration-tested |
+| F-ACC-08 | nothing outside this module | done, integration-tested |
+| F-ACC-09 | `controller.py` routes `on_credential_table_reload` to `reload_table` | done; reload *authorization* open (question 20e) |
+| F-ACC-10 | `controller.py` switches the readers for OFF, fire recall and SERVICE; `cab.py` forwards cards only in AUTO / HOLD | done, integration-tested |
+| F-ACC-11 | `eventlog.record_access_check` | done, integration-tested |
+| F-ACC-12 | `controller.turn_on` loads the table; `send_staff_alert` | done, integration-tested |
+| F-ACC-13 | `Config.STAFF_CREDENTIAL_LIST`, `Config.ALL_FLOORS` | done, integration-tested |
+| N-SEC-02 | same check as F-ACC-05 | done, integration-tested |
+| N-SEC-03 | `cab.py` leaves the queue and lamp alone on a refusal | done, integration-tested |
+
+---|---|
 | F-ACC-01 | `Config.PUBLIC_FLOORS` (done). The actual registration is WP-1's job (`cab.py`). |
 | F-ACC-02 | `SimulationClock.now_datetime()` for the validity period (done). The CREDENTIAL TABLE arrives through `load_table` / `reload_table`, called by WP-6. |
 | F-ACC-03 | `Config.CARD_UNLOCK_TIME`, `SimulationClock.at()`, `ElevatorEquipment.play_card_tone` and `set_cab_message` (all done). |
@@ -100,12 +120,12 @@ for a module that isn't built yet.
 |---|---|---|
 | `load_table(table) -> bool` | WP-6 at Turn ON | Loads the table or fails secure with one staff alert. Clears all unlocks. |
 | `reload_table(table) -> bool` | WP-6 on a staff reload | Replaces the table at once. If the new table is invalid, the old one is kept and an alert is sent. |
-| `present_card(cab, id) -> CheckResult \| None` | WP-6, from `on_card_presented` | Runs the check, records it, then unlocks or shows a message. Returns None if the reader is disabled. |
+| `present_card(cab, id) -> CheckResult \| None` | `cab.py`, from `controller.on_card_presented` (AUTO / HOLD only) | Runs the check, records it, then unlocks or shows a message. Returns None if the reader is disabled. |
 | `is_selectable(cab, floor) -> bool` | WP-1 `cab.py`, on every floor button press | True for a public floor, or for any floor in the union of the cab's live unlocks. |
 | `unlocked_floors(cab) -> frozenset` | anyone (display, tests) | That union. |
-| `on_doors_closing(cab)` | WP-6, when the doors enter Closing | Ends every unlock in the cab (F-ACC-07). |
-| `set_card_reader_enabled(cab, on)` | WP-5 / WP-6 | Switches the reader off for SERVICE, fire recall, backup evacuation and OFF, and back on afterwards. |
-| `is_staff(id) -> bool` | WP-2 (F-FLT-08 staff reset), WP-6 | The single staff-card check in the EC. |
+| `on_doors_closing(cab)` | `cab.py`, when the doors enter Closing | Ends every unlock in the cab (F-ACC-07). |
+| `set_card_reader_enabled(cab, on)` | `controller.py` | Switches the reader off for SERVICE, fire recall, backup evacuation and OFF, and back on afterwards. |
+| `is_staff(id) -> bool` | `safety.py` (F-FLT-08), `conditions.py` (F-FIR-08), via `controller.py` | The single staff-card check in the EC. |
 | `card_service_available` | WP-6, the UI | False while no valid table is loaded. |
 
 #### Concepts to explain
@@ -159,11 +179,12 @@ moving. That is how "never prevent passengers from leaving a cab"
 the only commands ever issued are `set_cab_message`, `play_card_tone` and
 `send_staff_alert`.
 
-**Callbacks for modules that don't exist yet.** The event log (WP-6) and
-the message arbiter (WP-1/WP-6) aren't built. `AccessControl` takes them
-as constructor parameters (`record`, `show_message`) with harmless
-defaults, so WP-4 can be finished and tested now and connected later
-without editing this file.
+**Callbacks instead of imports.** `AccessControl` takes the event log
+and the cab message arbiter as constructor parameters (`record`,
+`show_message`) with harmless defaults. That let WP-4 be finished before
+WP-1 and WP-6 existed; `controller.py` now passes
+`log.record_access_check` and `cab.set_access_message`, without any edit
+to this file.
 
 **Message ownership.** One cab message display is shared by several
 modules. Access control remembers what *it* last displayed and only
@@ -181,8 +202,7 @@ milliseconds and gives the same result every time.
 > turn on *Settings → Languages & Frameworks → Markdown → Mermaid*.
 
 **The big picture: who talks to access control, and what it talks to.**
-Green modules exist today. Grey dashed modules are still to be built by
-their package, and the dashed arrows are connections they will make.
+Every module is in `main`. Dashed arrows come from outside the EC.
 
 ```mermaid
 flowchart LR
@@ -208,21 +228,20 @@ flowchart LR
 
     BMO -.->|"table"| CTRL
     READER -.->|"card read"| CTRL
-    CTRL -.->|"load_table / reload_table<br/>present_card<br/>on_doors_closing<br/>set_card_reader_enabled"| AC
-    CAB -.->|"is_selectable(cab, floor)?"| AC
-    SAFE -.->|"is_staff(id)?"| AC
+    CTRL -->|"load_table / reload_table<br/>set_card_reader_enabled"| AC
+    CAB -->|"present_card<br/>is_selectable(cab, floor)?<br/>on_doors_closing"| AC
+    SAFE -->|"is_staff(id)?"| AC
 
     AC --> CLOCK
     AC --> CONFIG
     AC --> EQUIP
-    AC -.->|"record(CheckRecord)"| LOG
+    AC -->|"record(CheckRecord)"| LOG
 
     classDef built fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
     classDef todo fill:#f1f3f5,stroke:#868e96,stroke-dasharray:5 4,color:#495057
     classDef core fill:#ffe8cc,stroke:#e8590c,stroke-width:3px,color:#7f2704
     classDef outside fill:#e7f5ff,stroke:#1971c2,color:#0b3d6b
-    class CLOCK,CONFIG,EQUIP built
-    class CTRL,CAB,SAFE,LOG todo
+    class CLOCK,CONFIG,EQUIP,CTRL,CAB,SAFE,LOG built
     class AC core
     class BMO,READER outside
 ```
@@ -241,7 +260,8 @@ sequenceDiagram
     participant L as Event log (WP-6)
 
     P->>C: presents card at the Card Reader
-    C->>A: present_card(cab 1, "04A1B2C3D4E5F6")
+    C->>Cab: on_card_presented(cab 1, id)
+    Cab->>A: present_card(cab 1, "04A1B2C3D4E5F6")
     A->>A: check table: listed? ACTIVE? within validity?
     A->>L: CheckRecord(id, cab, ACCEPTED, time)
     A->>D: acceptance tone + "Select your floor"
@@ -250,7 +270,7 @@ sequenceDiagram
     Cab->>A: is_selectable(cab 1, 12)?
     A-->>Cab: yes
     Cab->>Cab: register 12, light the lamp
-    C->>A: on_doors_closing(cab 1)
+    Cab->>A: on_doors_closing(cab 1)
     Note over A: unlock ends, floor 12 stays registered
 ```
 

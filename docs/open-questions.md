@@ -102,8 +102,8 @@ define — see item 5 of the review report.
 
 Raised while building `ec/access.py`. Every "Our decision" below is
 implemented and verified by the test named next to it in
-`tests/test_access.py`. Item 18 belongs to WP-1 (`ec/cab.py`) and is still
-a proposal. The full design note is `docs/wp4-access-control.md`.
+`tests/test_access.py`. Item 18 was decided in WP-1 (`ec/cab.py`). Item 20e
+needs an interface change owned by WP-6. The full design note is `docs/wp4-access-control.md`.
 
 ## 9. CREDENTIAL TABLE has no format and no checksum definition
 
@@ -302,9 +302,13 @@ F-CAB-03 (already registered, ignore the press).
 
 *Question:* which one wins?
 
-*Proposed assumption (for WP-1, not implemented in WP-4):* F-CAB-03. The
-press is ignored silently, the request and its lit lamp stay as they are,
-and N-SEC-03 still holds because the queue doesn't change.
+*Our decision:* F-CAB-03 wins. The press is ignored silently, the
+request and its lit lamp stay as they are, and N-SEC-03 still holds
+because the queue doesn't change. Implemented in `ec/cab.py`
+(`on_floor_request_button` checks the Pending Queue before asking access
+control).
+
+*Verified by:* `test_decision_q18_repress_of_registered_floor_after_unlock_is_ignored`.
 
 ## 19. Fail-secure details (F-ACC-12, F-ACC-13)
 
@@ -366,6 +370,27 @@ check".
 (identifier, cab, result, time), with result STAFF.
 
 *Verified by:* `test_f_acc_11_every_check_is_recorded`.
+
+**20e. Nothing checks who reloads the CREDENTIAL TABLE.** Table 5 and
+DEC-06 say the table is loaded "on an authorized staff reload", and
+DEC-32 keeps the staff list separate "so staff can still authenticate and
+reload a table". F-ACC-09 tests only that a reload takes effect. The
+signal `EquipmentObserver.on_credential_table_reload(table, at)` carries
+no credential identifier, so `controller.py` applies every reload it
+receives. Nothing in the SRS says how the authorization is given (staff
+card, key, or by the Building Management Office link itself).
+
+*Question:* how is a reload authorized, and what does the EC do with an
+unauthorized one?
+
+*Proposed decision (needs WP-6, not implemented):* a reload carries the
+staff credential that authorized it:
+`on_credential_table_reload(table, credential_id, at)`. `controller.py`
+calls `access.is_staff(credential_id)` (item 20c) and applies the table
+only on a yes; a refused reload is recorded and sends a staff alert, and
+the current table stays in use. `ec/access.py` needs no change. Until
+then, a reload is treated as authorized, which is what F-ACC-09's
+acceptance criterion assumes.
 
 ---
 

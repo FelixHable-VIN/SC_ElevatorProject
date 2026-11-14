@@ -8,11 +8,15 @@ Scenario used throughout: cab 1, simulated clock starting on
 Thursday 2026-11-12 at 17:00, CARD UNLOCK TIME 10 s, PUBLIC FLOORS B1 and 1.
 Credential identifiers are Mifare UIDs (8 or 14 uppercase hex digits).
 
-``StubCab`` stands in for WP-1's ``ec/cab.py`` until that lands. It
-implements only the agreed interface assumption: it asks
-``AccessControl.is_selectable`` and on a "no" applies F-CAB-02 (no
-registration, lamp stays off, "floor not permitted"). Replace it with the
-real cab once Member 1's work is merged.
+Two layers:
+
+- Unit tests drive ``AccessControl`` alone. ``StubCab`` implements only
+  the interface agreed with WP-1: it asks ``is_selectable`` and on a "no"
+  applies F-CAB-02 (no registration, lamp stays off, "floor not
+  permitted"). It keeps these tests independent of cab movement.
+- Integration tests (end of file) run the whole EC: the real cabs and
+  doors from ``ec/cab.py`` and the wiring in ``ec/controller.py``, driven
+  only through the simulator, as the demo drives it.
 """
 
 import json
@@ -34,8 +38,11 @@ from ec.access import (
     is_mifare_uid,
     parse_credential_table,
 )
+from ec.cab import MESSAGE_NOT_PERMITTED
 from ec.clock import SimulationClock
 from ec.config import Config
+from ec.controller import ElevatorController
+from ec.signals import DoorState, OperatingMode
 from ec.simulator import EquipmentSimulator
 
 CAB = 1
@@ -776,6 +783,229 @@ class TestCardDecisions(AccessTestCase):
         self.access.on_doors_closing(CAB)
         self.clock.advance(30.0)
         self.assertEqual(self.message(), "OVERLOAD")
+
+
+# ======================================================================
+# Integration: the whole EC, real cabs and doors (WP-1) and the
+# controller (WP-6), driven only through the simulator's test-control
+# interface. These repeat the acceptance criteria above where the real
+# modules now carry part of the behaviour: the cab registers or refuses
+# the floor (F-CAB-02), the doors end the unlock (F-ACC-07), the
+# controller loads and reloads the table and switches the readers.
+# ======================================================================
+
+INTEGRATION_FLOORS = {1: 1, 2: 3, 3: 8, 4: 15, 5: 0}
+
+
+class IntegrationTestCase(unittest.TestCase):
+    """Whole EC, turned ON; cab 1 at floor 1, cab 2 at 3, cab 3 at 8,
+    cab 4 at 15, goods cab 5 at B1. One passenger in each cab."""
+
+    TABLE = staticmethod(lambda: make_table(default_rows()))
+
+    def setUp(self):
+        self.build()
+
+    def build(self, table=None, config=None):
+        self.clock = SimulationClock(START)
+        self.config = config or Config(STAFF_CREDENTIAL_LIST=(STAFF_CARD,))
+        self.sim = EquipmentSimulator(self.clock, self.config,
+                                      start_floors=INTEGRATION_FLOORS, heartbeat=True)
+        self.ec = ElevatorController(
+            self.clock, self.sim, self.config,
+            credential_table=self.TABLE() if table is None else table)
+        self.sim.set_observer(self.ec)
+        self.clock.advance(0.5)
+        for cab_id in self.config.ALL_CAB_IDS:
+            self.sim.set_load(cab_id, 75.0)
+        self.sim.turn_power_key(True)
+
+    # helpers -----------------------------------------------------------
+
+    def press(self, cab_id, floor):
+        self.sim.press_floor_button(cab_id, floor)
+        self.sim.release_floor_button(cab_id, floor)
+
+    def pending(self, cab_id):
+        return set(self.ec.cabs[cab_id].pending)
+
+    def lamp(self, cab_id, floor):
+        return bool(self.sim.lamps.get(f"cab{cab_id}.floor{floor}", False))
+
+    def message(self, cab_id):
+        return self.sim.displays.get(f"cab{cab_id}.message", "")
+
+    def card_checks(self, cab_id=None):
+        return self.ec.log.find("CARD_CHECK", cab_id)
+
+    def advance_to(self, hour, minute):
+        target = datetime(START.year, START.month, START.day, hour, minute)
+        self.clock.advance((target - self.clock.now_datetime()).total_seconds())
+
+
+class TestIntegrationWithCab(IntegrationTestCase):
+
+    def test_f_acc_01_real_cab_registers_public_floor_without_card(self):
+        self.press(2, 1)
+        self.assertEqual(self.pending(2), {1})
+        self.assertTrue(self.lamp(2, 1))
+
+    def test_f_acc_05_real_cab_no_card_floor_15_not_permitted(self):
+        self.press(2, 15)
+        self.assertEqual(self.pending(2), set())
+        self.assertEqual(self.message(2), MESSAGE_NOT_PERMITTED)
+
+    def test_n_sec_02_real_cab_card_1_and_12_press_15_not_registered(self):
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.press(2, 15)
+        self.assertNotIn(15, self.pending(2))
+        self.press(2, 12)
+        self.assertIn(12, self.pending(2))
+
+    def test_n_sec_03_real_cab_queue_unchanged_lamp_unlit(self):
+        self.press(2, 1)                              # a queue to keep
+        before = self.pending(2)
+        self.press(2, 15)
+        self.assertEqual(self.pending(2), before)
+        self.assertFalse(self.lamp(2, 15))
+
+    def test_f_acc_03_real_cab_12_rejected_after_card_unlock_time(self):
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.message(2), MESSAGE_SELECT_FLOOR)
+        self.clock.advance(self.config.CARD_UNLOCK_TIME + 0.1)
+        self.press(2, 12)
+        self.assertEqual(self.pending(2), set())
+        self.assertEqual(self.message(2), MESSAGE_NOT_PERMITTED)
+
+    def test_f_acc_07_real_doors_closing_keeps_12_rejects_14(self):
+        cab = self.ec.cabs[1]
+        self.sim.press_open_door(1)
+        self.sim.press_open_door(1, False)
+        self.clock.advance(4.0)
+        self.assertIs(cab.doors.state, DoorState.OPEN)
+        self.sim.present_card(1, RESIDENT_12_14)
+        self.press(1, 12)
+        for _ in range(200):                          # until the doors begin to close
+            if cab.doors.state is not DoorState.OPEN:
+                break
+            self.clock.advance(0.1)
+        self.assertIs(cab.doors.state, DoorState.CLOSING)
+        self.assertLess(self.clock.now - 4.5, self.config.CARD_UNLOCK_TIME,
+                        "the doors, not the timer, ended the unlock")
+        self.press(1, 14)
+        self.assertEqual(self.pending(1), {12})
+        self.assertFalse(self.lamp(1, 14))
+
+    def test_decision_q18_repress_of_registered_floor_after_unlock_is_ignored(self):
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.press(2, 12)
+        self.clock.advance(self.config.CARD_UNLOCK_TIME + 2.0)
+        self.assertNotIn(12, self.ec.access.unlocked_floors(2))
+        records = len(self.ec.log.records)
+        self.press(2, 12)
+        self.assertEqual(self.pending(2), {12})
+        self.assertTrue(self.lamp(2, 12))
+        self.assertNotEqual(self.message(2), MESSAGE_NOT_PERMITTED)
+        self.assertEqual(len(self.ec.log.records), records, "silently ignored")
+
+    def test_f_acc_06_real_cab_guest_floor_9_accepted_1759_rejected_1801(self):
+        self.advance_to(17, 59)
+        self.sim.present_card(2, GUEST_9)
+        self.press(2, 12)
+        self.press(2, 9)
+        self.assertEqual(self.pending(2), {9})
+        self.advance_to(18, 1)
+        self.sim.present_card(3, GUEST_9)
+        self.assertEqual(self.message(3), MESSAGE_CARD_NOT_ACCEPTED)
+        self.press(3, 9)
+        self.assertEqual(self.pending(3), set())
+
+    def test_f_acc_08_real_cab_cards_a_and_b_both_selectable(self):
+        self.sim.present_card(2, CARD_A)
+        self.clock.advance(5.0)
+        self.sim.present_card(2, CARD_B)
+        self.press(2, 5)
+        self.press(2, 9)
+        self.assertEqual(self.pending(2), {5, 9})
+
+    def test_f_acc_11_real_log_record_has_only_id_cab_result_time(self):
+        self.sim.present_card(2, RESIDENT_1_12)
+        (record,) = self.card_checks()
+        self.assertEqual(record.cab_id, 2)
+        self.assertEqual(record.detail,
+                         f"credential {RESIDENT_1_12}: {CheckResult.ACCEPTED.value}")
+        self.assertEqual(record.stamp, str(self.clock.now_datetime()))
+
+
+class TestIntegrationWithController(IntegrationTestCase):
+
+    def test_f_acc_12_turn_on_with_corrupted_table_end_to_end(self):
+        self.build(table=corrupted_table())
+        self.assertTrue(self.ec.on, "service starts")
+        self.assertFalse(self.ec.access.card_service_available)
+        self.press(2, 0)
+        self.press(2, 1)
+        self.assertEqual(self.pending(2), {0, 1})
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.message(2), MESSAGE_CARD_SERVICE_UNAVAILABLE)
+        self.press(2, 12)
+        self.assertNotIn(12, self.pending(2))
+        alerts = [a for a in self.sim.staff_alerts if "CREDENTIAL TABLE" in a]
+        self.assertEqual(len(alerts), 1)
+
+    def test_f_acc_13_staff_card_in_hold_registers_18_end_to_end(self):
+        self.sim.turn_mode_key(3, OperatingMode.HOLD)
+        self.clock.advance(1.0)
+        self.assertIs(self.ec.cabs[3].mode, OperatingMode.HOLD)
+        self.press(3, 18)
+        self.assertEqual(self.pending(3), set(), "no card: refused")
+        self.sim.present_card(3, STAFF_CARD)
+        self.press(3, 18)
+        self.assertEqual(self.pending(3), {18})
+        self.assertTrue(self.lamp(3, 18))
+
+    def test_f_acc_09_reload_through_controller_rejects_revoked_card(self):
+        rows = default_rows()
+        rows[0]["status"] = "REVOKED"                 # RESIDENT_1_12
+        self.sim.reload_credential_table(make_table(rows))
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.message(2), MESSAGE_CARD_NOT_ACCEPTED)
+        self.assertTrue(self.card_checks()[-1].detail.endswith(CheckResult.REVOKED.value))
+        self.assertTrue(self.ec.log.find("CREDENTIAL_TABLE_RELOADED"))
+
+    def test_f_acc_09_invalid_reload_through_controller_keeps_previous_table(self):
+        self.sim.reload_credential_table(corrupted_table())
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.message(2), MESSAGE_SELECT_FLOOR)
+        self.assertFalse(self.ec.log.find("CREDENTIAL_TABLE_RELOADED"))
+        self.assertTrue(any("reload rejected" in a for a in self.sim.staff_alerts))
+
+    def test_f_acc_10_card_reader_off_in_service_end_to_end(self):
+        self.sim.turn_mode_key(2, OperatingMode.SERVICE)
+        self.clock.advance(1.0)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.card_checks(2), [], "no check takes place (q17)")
+
+    def test_f_acc_10_access_never_prevents_leaving_the_cab(self):
+        self.build(table=corrupted_table())           # card service down
+        self.sim.press_open_door(1)
+        self.sim.press_open_door(1, False)
+        self.clock.advance(4.0)
+        self.assertIs(self.ec.cabs[1].doors.state, DoorState.OPEN)
+
+    def test_f_fir_06_recall_reaches_non_public_floor_without_credential(self):
+        """Floor 1 is made non-public and the table is corrupt: no card
+        could authorize floor 1, and every cab is still recalled there."""
+        self.build(table=corrupted_table(),
+                   config=Config(STAFF_CREDENTIAL_LIST=(STAFF_CARD,),
+                                 PUBLIC_FLOORS=(0,)))
+        self.assertFalse(self.ec.access.is_selectable(4, 1))
+        self.sim.set_fire_alarm(True)
+        self.clock.advance(120.0)
+        for cab_id in self.config.ALL_CAB_IDS:
+            cab = self.ec.cabs[cab_id]
+            self.assertEqual(cab.floor, self.config.FIRE_RECALL_FLOOR, f"cab {cab_id}")
+            self.assertIs(cab.doors.state, DoorState.OPEN, f"cab {cab_id}")
 
 
 if __name__ == "__main__":
