@@ -2,7 +2,10 @@
 
 Implements the AUTO-mode Pending Queue and collective movement rules in
 F-CAB-01..F-CAB-18, plus the desirable nuisance-call and button-hold rules
-F-CAB-05/F-CAB-09.  The desirable re-levelling recovery in F-CAB-19 is
+F-CAB-05/F-CAB-09. The cab's share of fire recall (F-FIR-03 to F-FIR-05,
+:meth:`Cab.recall`) and of Turn OFF / Turn ON (F-SYS-02, F-SYS-04,
+F-SYS-08, :meth:`Cab.turn_off`) is here too; *when* to call them is
+decided by ``conditions.py`` and ``controller.py``.  The desirable re-levelling recovery in F-CAB-19 is
 left to a later safety-recovery change; a failed levelling operation is
 reported as a stopping fault and the cab remains unavailable.
 
@@ -163,6 +166,8 @@ class Cab(EquipmentObserver):
         self._message_priorities = {
             "safety": 100,
             "overload": 80,
+            "conditions": 80,       # OVERLOAD from conditions.py (F-OVL-03 latch)
+            "fire_blocked": 75,     # FIRE RECALL BLOCKED (F-FIR-07, question 41)
             "obstruction": 70,
             "not_permitted": 60,
             "access": 40,
@@ -174,6 +179,11 @@ class Cab(EquipmentObserver):
         self._pending_mode: Optional[OperatingMode] = None
         self._force_next_stop = False
         self._just_served_stop = False
+        #: F-FIR-03: the recall destination while fire recall is in force.
+        self._recall_target: Optional[int] = None
+        #: F-SYS-04: the system is OFF; the cab parks and stays parked.
+        self._off = False
+        self._shutdown_stop: Optional[int] = None
 
         if doors is not None and safety is not None and doors.equipment is not self.equipment:
             raise ValueError("DoorController must use the same SafetyMonitor.guard as Cab")
@@ -221,6 +231,7 @@ class Cab(EquipmentObserver):
             available = available and self._status_known and not self._faulted
         available = available and not self._emergency_active and not self._power_event_active
         available = available and self._pending_mode not in (OperatingMode.HOLD, OperatingMode.SERVICE)
+        available = available and self._recall_target is None and not self._off
         direction = self.direction if self.motion is not MotionState.STOPPED else self._planned_direction()
         return CabView(
             cab_id=self.cab_id,
@@ -250,6 +261,139 @@ class Cab(EquipmentObserver):
         self.dispatcher = dispatcher
         dispatcher.register_cab(self)
         dispatcher.on_cab_state_changed(self.cab_id)
+
+    # ------------------------------------------------------------------
+    # fire recall (F-FIR-03 to F-FIR-05) and Turn OFF / ON (F-SYS)
+    # ------------------------------------------------------------------
+
+    @property
+    def recalling(self) -> bool:
+        return self._recall_target is not None
+
+    @property
+    def turned_off(self) -> bool:
+        return self._off
+
+    def recall(self, floor: int) -> None:
+        """Travel to ``floor`` and park there with the doors open.
+
+        Called by ``conditions.py`` through the controller. Requests are
+        cancelled (F-FIR-02), the trip makes no intermediate stop
+        (F-FIR-03), a cab moving away stops at the next reachable floor
+        with its doors closed and reverses only after stopped status
+        (F-FIR-04, through the same turnaround stop as F-CAB-14), and at
+        the destination the doors open and stay open (F-FIR-05). Every
+        move still goes through the safety guard, so a fault, overload or
+        missing power keeps the cab where it is (F-EM-02, F-FIR-07).
+        Calling it again for the same floor only retries the trip.
+        """
+        if not self.config.BOTTOM_FLOOR <= floor <= self.config.TOP_FLOOR:
+            raise ValueError(f"recall floor {floor} is outside the building")
+        if self._recall_target != floor:
+            self._recall_target = floor
+            self._pending_mode = None                  # F-EM-03
+            self._force_next_stop = False
+            self._shutdown_stop = None
+            self._cancel_all_floor_stops("fire recall")    # F-FIR-02
+            self._hall_calls.clear()
+            self._pickup_calls.clear()
+            if self._stopping_for is not None and self._stopping_for != floor:
+                # A stop already committed for another floor is made with
+                # the doors closed (F-FIR-03: no intermediate service).
+                self._turnaround_at = self._stopping_for
+            # HOLD door behaviour: no PERIOD TIME closing at the recall
+            # floor (F-FIR-05). The cab's own mode is left untouched.
+            self.doors.set_mode(OperatingMode.HOLD)
+            self._on_event("FIRE_RECALL_STARTED",
+                           f"cab {self.cab_id}: recall to {floor_label(floor)}")
+            self._refresh_displays()
+            self._notify_dispatcher()
+        self._maybe_depart()
+
+    def end_recall(self) -> None:
+        """The fire override is released (F-FIR-08): back to the cab's mode."""
+        if self._recall_target is None:
+            return
+        self._recall_target = None
+        self.doors.set_mode(OperatingMode.AUTO if self._off else self.mode)
+        self._on_event("FIRE_RECALL_ENDED", f"cab {self.cab_id}")
+        self._refresh_displays()
+        self._notify_dispatcher()
+        self._maybe_depart()
+
+    def turn_off(self) -> None:
+        """F-SYS-04, F-SYS-05, F-SYS-08: park and stay parked.
+
+        New Floor Stop Requests are refused and pending ones cancelled. A
+        moving cab stops at its next scheduled stop (or, with none ahead,
+        the next reachable floor) and opens its doors there; a cab already
+        stopped at a floor opens its doors. The doors close after PERIOD
+        TIME and the cab issues no further move. Open Door still reopens
+        them. A fire recall in progress is finished first (F-SYS-06).
+        """
+        if self._off:
+            return
+        self._off = True
+        self._pending_mode = None
+        self._force_next_stop = False
+        self._shutdown_stop = (
+            self._next_scheduled_stop() if self.motion is not MotionState.STOPPED else None
+        )
+        self._cancel_all_floor_stops("Turn OFF")       # F-SYS-05
+        self._hall_calls.clear()
+        self._pickup_calls.clear()
+        self._on_event("CAB_TURNED_OFF", f"cab {self.cab_id}")
+        self._refresh_displays()
+        self._notify_dispatcher()
+        if self._recall_target is not None:
+            return                                     # F-SYS-06
+        self.doors.set_mode(OperatingMode.AUTO)        # open PERIOD TIME, then close
+        if (self.motion is MotionState.STOPPED and self._in_door_zone
+                and self.doors.state is DoorState.CLOSED):
+            self.doors.open_for_service()              # F-SYS-08
+
+    def turn_on(self) -> None:
+        """F-SYS-02, F-MOD-01: a cab with a valid floor enters DEFAULT MODE."""
+        self._off = False
+        self._shutdown_stop = None
+        if self.floor is not None:
+            self.mode = self.config.DEFAULT_MODE
+        if self._recall_target is None:
+            self.doors.set_mode(self.mode)
+        self._on_event("CAB_TURNED_ON", f"cab {self.cab_id}: {self.mode.value}")
+        self._refresh_displays()
+        self._notify_dispatcher()
+        self._maybe_depart()
+
+    def _next_scheduled_stop(self) -> Optional[int]:
+        """The nearest registered stop still reachable ahead (F-SYS-04)."""
+        if self._stopping_for is not None:
+            return self._stopping_for
+        if self.floor is None or self.direction is Direction.NONE:
+            return None
+        targets = set(self.pending) | {f for f, _ in self._hall_calls}
+        ahead = [f for f in targets
+                 if self._is_ahead(f, self.direction) and f not in self._passed_slowdown]
+        if not ahead:
+            return None
+        return min(ahead, key=lambda f: abs(f - self.floor))
+
+    def _recall_step(self) -> None:
+        """One step of the recall trip from a stopped cab (F-FIR-03 to 05)."""
+        target = self._recall_target
+        assert target is not None
+        if self._movement_inhibited():
+            return                       # F-FIR-07: conditions.py shows it
+        if self.floor == target:
+            if self._in_door_zone and self.doors.state is DoorState.CLOSED:
+                self.doors.open_for_service()          # F-FIR-05
+            return
+        if self.doors.state is DoorState.OPEN:
+            self.doors.close_for_travel()
+            return
+        if self.doors.state is not DoorState.CLOSED:
+            return
+        self._start_movement(Direction.UP if target > self.floor else Direction.DOWN)
 
     def assign_hall_call(self, floor: int, direction: Direction) -> None:
         """Accept a dispatcher assignment (F-CAB-11(b))."""
@@ -516,7 +660,10 @@ class Cab(EquipmentObserver):
         if cab_id == self.cab_id:
             self._door_state_signal = DoorState.OPEN
             self.doors.on_doors_fully_open()
-            if self.mode is OperatingMode.HOLD and self.pending:
+            if self._recall_target is not None:
+                if self.floor != self._recall_target:
+                    self.doors.close_for_travel()      # recall trip continues
+            elif self.mode is OperatingMode.HOLD and self.pending:
                 self.doors.close_for_travel()
 
     def on_doors_closed_and_locked(self, cab_id: int, at: float = 0.0) -> None:
@@ -564,7 +711,8 @@ class Cab(EquipmentObserver):
             self.doors.on_open_button(pressed)
 
     def on_close_door_button(self, cab_id: int, pressed: bool, at: float = 0.0) -> None:
-        if cab_id == self.cab_id and self.mode is OperatingMode.AUTO:
+        if (cab_id == self.cab_id and self.mode is OperatingMode.AUTO
+                and self._recall_target is None):           # F-FIR-05: stay open
             self.doors.on_close_button(pressed)
 
     def on_emergency_stop(self, cab_id: int, active: bool, at: float = 0.0) -> None:
@@ -663,11 +811,17 @@ class Cab(EquipmentObserver):
     # movement and collective-operation policy
     # ------------------------------------------------------------------
 
-    def _input_inhibited(self) -> bool:
+    def _movement_inhibited(self) -> bool:
+        """A condition under which this cab must not start any trip."""
         unavailable = self.safety is not None and not self.safety.is_available(self.cab_id)
-        mode_transition = self._pending_mode in (OperatingMode.HOLD, OperatingMode.SERVICE)
         return (self._emergency_active or self._power_event_active
-                or self._faulted or unavailable or mode_transition)
+                or self._faulted or unavailable)
+
+    def _input_inhibited(self) -> bool:
+        """Passenger input and ordinary departures are refused."""
+        mode_transition = self._pending_mode in (OperatingMode.HOLD, OperatingMode.SERVICE)
+        return (self._movement_inhibited() or mode_transition
+                or self._recall_target is not None or self._off)
 
     def _is_ahead(self, floor: int, direction: Direction) -> bool:
         if self.floor is None or direction is Direction.NONE:
@@ -680,6 +834,11 @@ class Cab(EquipmentObserver):
     def _must_stop_at(self, floor: int, direction: Direction) -> bool:
         if self._turnaround_at == floor:
             return True
+        if self._recall_target is not None:
+            return floor == self._recall_target            # F-FIR-03
+        if self._off:
+            # F-SYS-04: the next scheduled stop, else the next reachable floor.
+            return self._shutdown_stop is None or floor == self._shutdown_stop
         if self._force_next_stop:
             return True
         if self.mode is OperatingMode.HOLD:
@@ -694,6 +853,10 @@ class Cab(EquipmentObserver):
         """Whether the next floor is needed to stop safely and reverse/idle."""
         targets = set(self.pending)
         targets.update(f for f, _ in self._hall_calls)
+        if self._recall_target is not None:
+            targets = {self._recall_target}                # F-FIR-04
+        elif self._off and self._shutdown_stop is not None:
+            targets = {self._shutdown_stop}                # F-SYS-04
         if not targets:
             return True
         if self.floor is None:
@@ -725,6 +888,9 @@ class Cab(EquipmentObserver):
 
     def _maybe_depart(self) -> None:
         if self.motion is not MotionState.STOPPED or self.floor is None:
+            return
+        if self._recall_target is not None:
+            self._recall_step()                            # F-EM-03: before any mode
             return
         if self._input_inhibited() or self.mode is OperatingMode.SERVICE:
             return
@@ -763,7 +929,9 @@ class Cab(EquipmentObserver):
             return False
         if not self._load_valid or self.load_kg > self.config.MAXIMUM_WEIGHT:
             return False  # F-CAB-16; fail safe on an invalid load signal
-        if self._input_inhibited():
+        if self._movement_inhibited():
+            return False
+        if self._recall_target is None and self._input_inhibited():
             return False
         if self.safety is not None:
             reason = self.safety.move_blocked_reason(self.cab_id, direction)
@@ -898,6 +1066,10 @@ class Cab(EquipmentObserver):
         if (self._faulted or (self.safety is not None
                               and not self.safety.is_available(self.cab_id))):
             text = "OUT OF SERVICE"
+        elif self._recall_target is not None:
+            text = "FIRE RECALL"                            # Table 3.5, rank 2
+        elif self._off:
+            text = "OUT OF SERVICE"                         # F-SYS-05
         elif self.mode is not OperatingMode.AUTO:
             text = self.mode.value
         elif self.floor is None:

@@ -224,6 +224,8 @@ class Dispatcher:
         self._seq = itertools.count()
         self._evaluating = False
         self._evaluate_again = False
+        #: Why ordinary service is paused (fire, Turn OFF), or None.
+        self.suspended: Optional[str] = None
 
     # ==================================================================
     # wiring
@@ -233,6 +235,50 @@ class Dispatcher:
         """Make a cab known. The goods cab may be registered but is never
         considered (DEC-02)."""
         self._cabs[cab.cab_id] = cab
+
+    # ==================================================================
+    # suspending ordinary service (F-FIR-01, F-FIR-02, F-SYS-04, F-SYS-05)
+    # ==================================================================
+
+    def suspend(self, reason: str) -> None:
+        """Stop accepting and assigning Elevator Requests.
+
+        New presses are rejected — no lamp, no request (F-FIR-01,
+        F-SYS-04). Existing requests stay until :meth:`cancel_all`.
+        """
+        if self.suspended is None:
+            self._on_event("DISPATCH_SUSPENDED", reason)
+        self.suspended = reason
+
+    def resume(self, reason: str) -> None:
+        """Accept and assign Elevator Requests again."""
+        if self.suspended is None:
+            return
+        self.suspended = None
+        self._on_event("DISPATCH_RESUMED", reason)
+        self.evaluate()
+
+    def cancel_all(self, reason: str) -> int:
+        """Cancel every Active Request; none is reported as served.
+
+        Lamps and assigned-cab indicators go off and each assigned cab
+        gives the hall call back (F-FIR-02, F-SYS-05). Returns how many
+        requests were cancelled. Cancelled requests are never restored
+        (F-SYS-07, F-PWR-07).
+        """
+        cancelled = self.active_requests()
+        for request in cancelled:
+            del self._requests[request.call]
+            self.equipment.set_elevator_request_lamp(
+                request.floor, request.direction, False)
+            self.equipment.set_assigned_cab_indicator(
+                request.floor, request.direction, None)
+            if request.assigned_cab is not None:
+                self._cabs[request.assigned_cab].cancel_hall_call(
+                    request.floor, request.direction)
+            self._on_event("REQUEST_CANCELLED",
+                           f"{self._describe(request)} ({reason})")
+        return len(cancelled)
 
     # ==================================================================
     # inputs
@@ -251,6 +297,11 @@ class Dispatcher:
             return None
         if not self._valid_call(floor, direction):
             return None                                     # F-DSP-23
+        if self.suspended is not None:
+            self._on_event(                                 # F-FIR-01, F-SYS-04
+                "REQUEST_REJECTED",
+                f"{direction.value} at {floor_label(floor)}: {self.suspended}")
+            return None
 
         existing = self._requests.get((floor, direction))
         if existing is not None:
@@ -342,6 +393,8 @@ class Dispatcher:
         Re-entrant: a cab that reports a state change while receiving a
         hall call triggers one more pass instead of a nested one.
         """
+        if self.suspended is not None:
+            return                                          # F-FIR-01
         if self._evaluating:
             self._evaluate_again = True
             return

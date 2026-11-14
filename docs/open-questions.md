@@ -695,3 +695,27 @@ BLOCKED, following the F-CAB-26 rule. The cab message display has one
 arbiter, the per-cab message priority in `cab.py`; `controller.py`
 routes every module's message into it. Verified by
 `test_f_fir_07_overload_outranks_the_fire_message`.
+
+---
+
+# WP-6 Event log, Turn ON / OFF, controller (N-SEC-04, N-SEC-05, N-REL-05, F-SYS-01 … F-SYS-08)
+
+## 42. Retention against append-only, and how a failed export is retried
+
+N-SEC-05 requires records to be kept "for at least LOG RETENTION
+PERIOD" and N-SEC-04 forbids any EC function from deleting a record.
+Together they leave no moment at which a record may be removed. N-SEC-05
+also says a failed export is retried, but not how soon, and that a staff
+alert is sent, but not how often during a long outage.
+
+*Our decision:* the EC never deletes a record, so every record is kept
+for at least the retention period. Pruning, if the office wants it, is
+done on the exported copy. A failed export keeps every record and is
+retried after 300 s (the shortest LOG EXPORT INTERVAL Table 6 allows);
+one staff alert is sent per run of failures, and the first success
+afterwards is recorded. After a restart all stored records are offered
+again, because whether the last ones reached the office is unknown; the
+office copy keys on the sequence number. Verified by
+`test_n_sec_05_failed_export_alerts_keeps_and_delivers_after_reconnect`,
+`test_n_sec_05_records_are_kept_not_deleted` and
+`test_n_rel_05_records_survive_a_restart_and_pass_the_check`.

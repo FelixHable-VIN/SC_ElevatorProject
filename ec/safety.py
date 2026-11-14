@@ -211,6 +211,7 @@ class SafetyMonitor(EquipmentObserver):
             Callable[[int, List[ConditionKind]], None]
         ] = None,
         inhibitor: Optional[Callable[[int], Optional[str]]] = None,
+        show_message: Optional[Callable[[int, str], None]] = None,
     ) -> None:
         self.clock = clock
         self.equipment = equipment
@@ -232,6 +233,9 @@ class SafetyMonitor(EquipmentObserver):
         # Hook for conditions.py (WP-5): any further movement-inhibiting
         # condition it holds, as a reason string, or None.
         self._inhibitor = inhibitor or (lambda cab_id: None)
+        # The cab message display has one arbiter (cab.py, question 41);
+        # the controller routes this module's message into it.
+        self._show_message = show_message or self.equipment.set_cab_message
 
         self.main_power: bool = True
         self.backup_power: bool = False
@@ -870,7 +874,7 @@ class SafetyMonitor(EquipmentObserver):
         # F-FLT-05, F-ALM-03, DEC-23: assistance message off a landing.
         wanted = MESSAGE_ASSISTANCE if inhibited and not self._at_landing(s) else ""
         if wanted != s.message:
-            self.equipment.set_cab_message(s.cab_id, wanted)
+            self._show_message(s.cab_id, wanted)
             s.message = wanted
 
         # UC-11 step 5, F-FLT-05: let passengers out at a landing, once.

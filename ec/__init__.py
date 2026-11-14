@@ -9,9 +9,11 @@ from .clock import SimulationClock
 from .cab import Cab, PendingQueue
 from .conditions import ConditionsController, Rank
 from .config import Config, ConfigurationError
+from .controller import ElevatorController
 from .dispatcher import CabView, Dispatcher, ElevatorRequest
 from .doors import DoorController
 from .equipment import ElevatorEquipment, EquipmentObserver
+from .eventlog import EventLog, LogRecord
 from .recorder import Recorder, TraceEntry
 from .signals import (
     CabStatus,
@@ -37,6 +39,9 @@ __all__ = [
     "Rank",
     "Config",
     "ConfigurationError",
+    "ElevatorController",
+    "EventLog",
+    "LogRecord",
     "CabView",
     "Dispatcher",
     "DoorController",

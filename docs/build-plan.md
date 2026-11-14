@@ -12,7 +12,7 @@ Deadline
 17 Nov
 
 Tests green  
-364
+473
 
 Packages merged  
 4 / 6
@@ -77,13 +77,13 @@ The clock sits underneath all of it: the simulator schedules every sensor report
 | recorder.py   | Response-time evidence                   | N-PERF-01            | done   |
 | render.py     | Text view for debugging                  | —                    | done   |
 | doors.py      | Door state machine, five states          | F-DR-01–11, F-FLT-02 | done   |
-| cab.py        | Pending Queue, travel, stopping          | F-CAB-01–26          | WP-1   |
+| cab.py        | Pending Queue, travel, stopping          | F-CAB-01–26          | done   |
 | safety.py     | Movement guard, faults, sensor failure   | N-SAF, F-FLT, F-SEN  | done   |
 | dispatcher.py | Which cab serves which hall call         | F-DSP-01–15          | done   |
 | access.py     | Credentials and permitted floors         | F-ACC-01–13          | done   |
 | conditions.py | Overriding conditions, fire recall       | F-EM, F-FIR, F-OVL   | done   |
-| eventlog.py   | Append-only log, staff alerts            | N-SEC-04/05          | WP-6   |
-| controller.py | Event routing, modes, precedence         | F-SYS, F-MOD         | WP-6   |
+| eventlog.py   | Append-only log, staff alerts            | N-SEC-04/05          | review |
+| controller.py | Event routing, modes, precedence         | F-SYS, F-MOD         | review |
 
 04
 

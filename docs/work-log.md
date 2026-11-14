@@ -30,22 +30,24 @@ full suite on every push and every PR; `main` has never been red.
 | 12 Nov | #5 | `be2c73b` WP-4: floor access control (F-ACC-01…13, N-SEC-02/03) | Minh Hien |
 | 13 Nov | #6 | `7f38fd7` Stage 4: safety guard, cab faults, sensor failures (N-SAF, F-FLT, F-SEN) | Cao Xuan Cuong |
 | 13 Nov | #7 | Housekeeping: architecture rules as tests, duplicate test file removed, this log | Felix |
-| 13 Nov | #8 | `ec/conditions.py`: Table 3.5 precedence, fire recall, overload, passenger alarm (F-EM, F-FIR, F-OVL, F-ALM) | Felix |
-| 14 Nov | — | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
+| 13 Nov | #8 | `ec/conditions.py`: Table 3.5 precedence, fire recall, overload, passenger alarm (F-EM, F-FIR, F-OVL, F-ALM); review fixes B1–B3, S1, M1–M4 | Felix, Cao Xuan Cuong |
+| 13 Nov | #9 | `safety.py`: `report_fault(source=, trigger=)` for latches with a live cause | Cao Xuan Cuong |
+| 13 Nov | #10 | `ec/cab.py`: Pending Queue, travel, stopping, displays (F-CAB) | Nhan |
+| 13 Nov | — | `controller.py`, `eventlog.py`; recall and Turn OFF in `cab.py`; suspend / cancel_all in `dispatcher.py` (in review) | Cao Xuan Cuong |
+| 14 Nov | #11 | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
 
-### State at 13 Nov
+### State at 13 Nov (evening)
 
-364 tests, 0 failures, 2 deliberate skips (rush hour, see D-6).
+473 tests, 0 failures, 2 deliberate skips (rush hour, see D-6).
 
 Merged: `clock`, `config`, `signals`, `equipment`, `simulator`,
-`recorder`, `render`, `doors`, `dispatcher`, `access`, `safety`.
-In review: `conditions`.
+`recorder`, `render`, `doors`, `dispatcher`, `access`, `safety`, `cab`.
+In review: `conditions` (#8), `controller` and `eventlog`.
 
-Not yet written: `cab`, `controller`, `eventlog`.
-
-`cab.py` is the one blocking item. Until it exists there is no passenger
-journey to run end to end, and `dispatcher`, `safety` and `conditions`
-stay libraries that nothing calls.
+Every module now runs as one system: `ElevatorController` wires them and
+`tests/test_controller.py` drives the whole EC through the simulator,
+including the passenger journey of build plan section 04 and fire recall
+end to end.
 
 ---
 
@@ -189,6 +191,27 @@ recording an alarm that may not have sounded is the worse failure.
 matrix is then a by-product of the test names rather than a separate
 exercise.
 
+**D-21 · The controller routes; it decides nothing**
+`controller.py` holds no elevator logic. Signals go to `safety.py` first,
+`conditions.py` second, the cab third. Mode changes pass the F-EM-06
+gate in `conditions.py` before `cab.set_mode`. A staff reset goes to
+`safety.py`, then `conditions.py`. Behaviour the controller needed but
+nobody owned went into the owning module: the recall trip and Turn OFF
+parking into `cab.py`, suspend and cancel-all into `dispatcher.py`.
+
+**D-22 · One cab message arbiter, in `cab.py`**
+`safety.py`, `conditions.py`, `doors.py` and `access.py` each get a
+`show_message` callback that the controller points at the cab's
+priority list (question 41). Nothing writes the cab message display
+directly any more.
+
+**D-23 · The EC starts OFF**
+Nothing is accepted before Turn ON (N-SEC-01). Turn ON validates the
+configuration (F-SYS-01: `CONFIGURATION ERROR` on every display), loads
+the CREDENTIAL TABLE, and resumes dispatching unless fire handling is in
+force. Turn OFF never releases a fire recall (F-SYS-06), and a fire
+release while OFF does not restart service (PR #8 review, M3).
+
 **D-16 · `main` is always green, every change arrives as a reviewed PR**
 Seven pull requests, each reviewed by a second member, CI green before
 merge. No direct pushes to `main`.
@@ -199,32 +222,22 @@ merge. No direct pushes to `main`.
 
 ### Blocking
 
-- **`ec/cab.py` does not exist.** Without it there is no passenger
-  journey, no integration and no demo, and `safety.py` and
-  `dispatcher.py` remain unused libraries. The contract is fixed (D-4).
+- Review and merge of #8 (`conditions.py`) and of the controller branch.
 
 ### Not yet started
 
-- `ec/controller.py` — event routing, Turn ON/OFF, mode switching. The
-  wiring it must perform is written out in the `ec/safety.py` docstring.
-- `ec/eventlog.py` — append-only log with a hash chain, staff alerts.
 - The SRS review report.
 - Slides. The trace replay exists (`ui/`, D-8); `ui/demo_system.py`
-  does the module wiring until `ec/controller.py` replaces it.
+  still does its own module wiring and can now be switched to
+  `ElevatorController`.
 
-### Overlaps to settle when `cab.py` and `controller.py` land
+### Overlaps settled
 
-- **The alarm bell.** F-CAB-27 sits in WP-1's display block, F-ALM-01…02
-  in WP-5. `conditions.py` owns the button and the bell today, because
-  F-ALM-01 requires it during emergency handling. `cab.py` should not
-  implement it a second time.
-- **The cab message display.** Four messages, three modules, and a
-  precedence rule (F-CAB-26) that names only three of them
-  (questions 36, 41). A single arbiter belongs in `controller.py`.
-- **Observer order.** Every equipment signal must reach `safety.py`
-  first and `conditions.py` second, so no decision is taken on a safety
-  picture the monitor has not seen. The controller's fan-out must
-  preserve that order.
+- **The alarm bell** belongs to `conditions.py`; the controller sends
+  the Alarm button there only.
+- **The cab message display** has one arbiter, the priority list in
+  `cab.py` (D-22, question 41).
+- **Observer order** is safety, then conditions, then the cab (D-21).
 
 ### Questions Group 1 have not answered
 

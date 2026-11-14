@@ -118,6 +118,7 @@ class ConditionsController(EquipmentObserver):
         report_fault: Optional[Callable[..., None]] = None,
         abnormal_load_latched: Optional[Callable[[int], bool]] = None,
         mode_of: Optional[Callable[[int], OperatingMode]] = None,
+        show_message: Optional[Callable[[int, str], None]] = None,
         is_staff: Optional[Callable[[str], bool]] = None,
         record: Optional[Callable[[SafetyRecord], None]] = None,
     ) -> None:
@@ -142,6 +143,8 @@ class ConditionsController(EquipmentObserver):
         self._abnormal_load_latched = abnormal_load_latched
         # cab.py owns the operating mode; without it this module keeps one.
         self._mode_of = mode_of
+        # The cab message display has one arbiter (cab.py, question 41).
+        self._show_message = show_message or self.equipment.set_cab_message
         # Fail secure: without a staff check no reset is ever authorised.
         self._is_staff = is_staff or (lambda credential_id: False)
         self._record_sink = record or (lambda rec: None)
@@ -663,7 +666,7 @@ class ConditionsController(EquipmentObserver):
             wanted = MESSAGE_FIRE_RECALL_BLOCKED         # F-FIR-07
         if wanted != self._message[cab_id]:
             self._message[cab_id] = wanted
-            self.equipment.set_cab_message(cab_id, wanted)
+            self._show_message(cab_id, wanted)
 
     # ==================================================================
     # helpers

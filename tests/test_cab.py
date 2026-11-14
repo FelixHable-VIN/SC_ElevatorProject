@@ -289,5 +289,164 @@ class TestCabIntegration(unittest.TestCase):
         self.assertTrue(any(item[1] == "voice" and item[3] == 4 for item in sim.announcements))
 
 
+
+class GuardedCabCase(unittest.TestCase):
+    """One cab behind a real SafetyMonitor, heartbeat on, empty-ish load."""
+
+    START = 10
+
+    def setUp(self):
+        self.clock = SimulationClock()
+        self.config = Config()
+        self.sim = EquipmentSimulator(
+            self.clock, self.config, start_floors={1: self.START}, heartbeat=True)
+        holder = {}
+        self.events = []
+        self.safety = SafetyMonitor(
+            self.clock, self.sim, self.config,
+            cancel_floor_stops=lambda c, r: holder[c].cancel_floor_stops(c, r),
+        )
+        self.cab = Cab(1, self.clock, self.sim, self.config, safety=self.safety,
+                       on_event=lambda k, d: self.events.append((k, d)))
+        holder[1] = self.cab
+        self.sim.set_observer(FanoutObserver(self.safety, self.cab))
+        self.clock.advance(0.5)
+        self.sim.set_load(1, 100)
+
+    def moves(self):
+        return [d for k, d in self.events if k == "FLOOR_STOP_SERVED"]
+
+
+class TestCabFireRecall(GuardedCabCase):
+    """The cab's share of fire recall: F-FIR-02 to F-FIR-05, F-EM-02/03."""
+
+    def test_f_fir_03_recall_travels_to_the_floor_without_intermediate_stops(self):
+        self.sim.press_floor_button(1, 14)
+        self.clock.advance(1.0)
+        self.cab.recall(1)
+        self.assertFalse(self.cab.pending_queue)               # F-FIR-02
+        self.assertFalse(self.sim.lamps["cab1.floor14"])
+        self.clock.advance(60)
+        self.assertEqual(self.cab.floor, 1)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)     # F-FIR-05
+        self.assertEqual(self.moves(), [], "no ordinary stop was served")
+
+    def test_f_fir_04_a_cab_moving_away_stops_closed_then_reverses(self):
+        self.sim.press_floor_button(1, 20)
+        self.clock.advance(2.0)                                 # moving up
+        self.cab.recall(1)
+        self.assertIs(self.cab.motion, MotionState.MOVING)
+        self.clock.advance(60)
+        self.assertEqual(self.cab.floor, 1)
+        opened = [e for e in self.sim.announcements if e[1] == "voice" and e[3] != 1]
+        self.assertEqual(opened, [], "doors stayed closed at the turnaround stop")
+        refused = [r for r in self.safety.records if r.kind == "COMMAND_REFUSED"]
+        self.assertEqual(refused, [], "no reversal was attempted while moving")
+
+    def test_f_fir_05_doors_stay_open_at_the_recall_floor(self):
+        self.cab.recall(1)
+        self.clock.advance(60)
+        self.clock.advance(120)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)
+        self.sim.press_close_door(1)
+        self.clock.advance(10)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)
+
+    def test_f_fir_01_floor_buttons_and_hall_calls_are_refused_during_recall(self):
+        self.cab.recall(1)
+        self.sim.press_floor_button(1, 7)
+        self.assertNotIn(7, self.cab.pending_queue)
+        self.assertFalse(self.cab.view().in_service)
+
+    def test_f_fir_03_a_cab_with_doors_open_closes_and_goes(self):
+        self.sim.press_floor_button(1, self.START)              # opens the doors
+        self.clock.advance(2.5)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)
+        self.cab.recall(1)
+        self.clock.advance(60)
+        self.assertEqual(self.cab.floor, 1)
+
+    def test_f_em_02_emergency_stop_prevents_recall_travel(self):
+        self.sim.set_emergency_stop(1, True)
+        self.cab.recall(1)
+        self.clock.advance(30)
+        self.assertEqual(self.cab.floor, self.START)
+        self.assertIs(self.cab.motion, MotionState.STOPPED)
+
+    def test_f_em_03_recall_takes_precedence_over_hold(self):
+        self.cab.set_mode(OperatingMode.HOLD)
+        self.clock.advance(5)
+        self.cab.recall(1)
+        self.clock.advance(60)
+        self.assertEqual(self.cab.floor, 1)
+        self.assertIs(self.cab.mode, OperatingMode.HOLD, "the mode itself is kept")
+
+    def test_f_fir_08_end_recall_returns_the_cab_to_service(self):
+        self.cab.recall(1)
+        self.clock.advance(60)
+        self.cab.end_recall()
+        self.assertTrue(self.cab.view().in_service)
+        self.clock.advance(20)
+        self.assertIs(self.cab.doors.state, DoorState.CLOSED)   # normal PERIOD TIME
+
+    def test_recall_display_shows_fire_recall(self):
+        self.cab.recall(1)
+        self.assertEqual(self.sim.displays["cab1.position"], "FIRE RECALL")
+
+
+class TestCabTurnOff(GuardedCabCase):
+    """The cab's share of Turn OFF / ON: F-SYS-02, F-SYS-04 to F-SYS-08."""
+
+    def test_f_sys_04_a_moving_cab_stops_at_its_next_scheduled_stop(self):
+        """Acceptance: cab travels to 10, Turn OFF: it stops at 10, doors open."""
+        self.sim.press_floor_button(1, 14)
+        self.sim.release_floor_button(1, 14)
+        self.sim.press_floor_button(1, 18)
+        self.clock.advance(2.0)
+        self.cab.turn_off()
+        self.assertFalse(self.cab.pending_queue)               # F-SYS-05
+        self.clock.advance(15)
+        self.assertEqual(self.cab.floor, 14)
+        self.assertIn(self.cab.doors.state, (DoorState.OPENING, DoorState.OPEN))
+        self.clock.advance(60)
+        self.assertEqual(self.cab.floor, 14, "no further movement")
+        self.assertIs(self.cab.doors.state, DoorState.CLOSED)
+
+    def test_f_sys_04_no_new_floor_stop_request_is_accepted(self):
+        self.cab.turn_off()
+        self.sim.press_floor_button(1, 3)
+        self.assertNotIn(3, self.cab.pending_queue)
+        self.assertFalse(self.cab.view().in_service)
+
+    def test_f_sys_08_a_parked_cab_opens_for_period_time_then_closes(self):
+        """Acceptance: doors open, close after 5 s; Open Door reopens them."""
+        self.cab.turn_off()
+        self.assertIs(self.cab.doors.state, DoorState.OPENING)
+        self.clock.advance(2.0 + self.config.PERIOD_TIME + 3.5)
+        self.assertIs(self.cab.doors.state, DoorState.CLOSED)
+        self.sim.press_open_door(1)
+        self.sim.press_open_door(1, False)
+        self.assertIs(self.cab.doors.state, DoorState.OPENING)
+
+    def test_f_sys_05_displays_show_out_of_service(self):
+        self.cab.turn_off()
+        self.assertEqual(self.sim.displays["cab1.position"], "OUT OF SERVICE")
+
+    def test_f_sys_06_turn_off_does_not_interrupt_recall(self):
+        self.cab.recall(1)
+        self.clock.advance(1.0)
+        self.cab.turn_off()
+        self.clock.advance(60)
+        self.assertEqual(self.cab.floor, 1)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)
+
+    def test_f_sys_02_turn_on_enters_default_mode(self):
+        self.cab.set_mode(OperatingMode.SERVICE)
+        self.cab.turn_off()
+        self.cab.turn_on()
+        self.assertIs(self.cab.mode, OperatingMode.AUTO)
+        self.assertTrue(self.cab.view().in_service)
+
+
 if __name__ == "__main__":
     unittest.main()
