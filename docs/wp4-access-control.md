@@ -38,30 +38,13 @@ controller.
 | F-ACC-06 | `SimulationClock.now_datetime()` | done, integration-tested |
 | F-ACC-07 | `cab.py` calls `on_doors_closing` when the doors enter Closing (question 15) | done, integration-tested |
 | F-ACC-08 | nothing outside this module | done, integration-tested |
-| F-ACC-09 | `controller.py` routes `on_credential_table_reload` to `reload_table` | done; reload *authorization* open (question 20e) |
+| F-ACC-09 | `controller.py` routes `on_credential_table_reload(table, credential_id, at)` to `reload_table`, which checks the staff card (question 20e, D-24) | done, integration-tested |
 | F-ACC-10 | `controller.py` switches the readers for OFF, fire recall and SERVICE; `cab.py` forwards cards only in AUTO / HOLD | done, integration-tested |
 | F-ACC-11 | `eventlog.record_access_check` | done, integration-tested |
 | F-ACC-12 | `controller.turn_on` loads the table; `send_staff_alert` | done, integration-tested |
 | F-ACC-13 | `Config.STAFF_CREDENTIAL_LIST`, `Config.ALL_FLOORS` | done, integration-tested |
 | N-SEC-02 | same check as F-ACC-05 | done, integration-tested |
 | N-SEC-03 | `cab.py` leaves the queue and lamp alone on a refusal | done, integration-tested |
-
----|---|
-| F-ACC-01 | `Config.PUBLIC_FLOORS` (done). The actual registration is WP-1's job (`cab.py`). |
-| F-ACC-02 | `SimulationClock.now_datetime()` for the validity period (done). The CREDENTIAL TABLE arrives through `load_table` / `reload_table`, called by WP-6. |
-| F-ACC-03 | `Config.CARD_UNLOCK_TIME`, `SimulationClock.at()`, `ElevatorEquipment.play_card_tone` and `set_cab_message` (all done). |
-| F-ACC-04 | `SimulationClock.at()` for the 3 s message. The record goes to the F-ACC-11 sink. |
-| F-ACC-05 | WP-1, because F-CAB-02 is the requirement that says "don't register, keep the lamp off, show the message for 3 s". Tests use `StubCab`. |
-| F-ACC-06 | `SimulationClock.now_datetime()`. The simulated start date is open question 5. |
-| F-ACC-07 | A "doors begin to close" notification. The controller (WP-6) calls `on_doors_closing` when `DoorController` enters Closing (question 15). |
-| F-ACC-08 | Nothing outside this module. |
-| F-ACC-09 | WP-6 routes `EquipmentObserver.on_credential_table_reload` to `reload_table`. Reload *authorization* waits for WP-6 (the observer carries no credential id). |
-| F-ACC-10 | WP-5 (fire recall, F-FIR-06) and WP-6 (modes) call `set_card_reader_enabled`. The full acceptance test is a WP-5/WP-6 integration test. |
-| F-ACC-11 | `eventlog.py` (WP-6, not built yet). Takes a `record` callback in the constructor so WP-4 isn't blocked. |
-| F-ACC-12 | Turn ON (WP-6; F-SYS-01 loads the table) and `send_staff_alert` (done). |
-| F-ACC-13 | `Config.STAFF_CREDENTIAL_LIST` and `Config.ALL_FLOORS` (done). |
-| N-SEC-02 | WP-1. In practice this is the same check as F-ACC-05. Tests use `StubCab`. |
-| N-SEC-03 | WP-1's queue and `set_floor_button_lamp`. Tests use `StubCab`. |
 
 ---
 
@@ -119,7 +102,7 @@ controller.
 | Method | Called by | Role |
 |---|---|---|
 | `load_table(table) -> bool` | WP-6 at Turn ON | Loads the table or fails secure with one staff alert. Clears all unlocks. |
-| `reload_table(table) -> bool` | WP-6 on a staff reload | Replaces the table at once. If the new table is invalid, the old one is kept and an alert is sent. |
+| `reload_table(table, credential_id) -> ReloadResult` | `controller.py` on a staff reload | Only a staff card may reload (question 20e). Replaces the table at once and returns `APPLIED`; otherwise keeps the old one, sends an alert and returns `NOT_STAFF` or `INVALID_TABLE`. |
 | `present_card(cab, id) -> CheckResult \| None` | `cab.py`, from `controller.on_card_presented` (AUTO / HOLD only) | Runs the check, records it, then unlocks or shows a message. Returns None if the reader is disabled. |
 | `is_selectable(cab, floor) -> bool` | WP-1 `cab.py`, on every floor button press | True for a public floor, or for any floor in the union of the cab's live unlocks. |
 | `unlocked_floors(cab) -> frozenset` | anyone (display, tests) | That union. |
@@ -310,10 +293,10 @@ Every result except "ignored" is recorded as a `CheckRecord` (F-ACC-11).
 | From | Calls | When | Requirement |
 |---|---|---|---|
 | controller.py (WP-6) | `load_table(table)` | Turn ON | F-ACC-12, F-SYS-01 |
-| controller.py (WP-6) | `reload_table(table)` | Staff reload | F-ACC-09 |
-| controller.py (WP-6) | `present_card(cab, id)` | Card Reader read | F-ACC-02 … 06, 13 |
-| controller.py (WP-6) | `on_doors_closing(cab)` | Doors enter Closing | F-ACC-07 |
-| controller.py / conditions.py | `set_card_reader_enabled(cab, on)` | SERVICE, fire recall, evacuation, OFF | F-ACC-10 |
+| controller.py (WP-6) | `reload_table(table, credential_id)` | Staff reload with a staff card | F-ACC-09, question 20e |
+| cab.py (WP-1), from the controller | `present_card(cab, id)` | Card Reader read in AUTO / HOLD | F-ACC-02 … 06, 13 |
+| cab.py (WP-1) | `on_doors_closing(cab)` | Doors enter Closing | F-ACC-07 |
+| controller.py (WP-6) | `set_card_reader_enabled(cab, on)` | SERVICE, fire recall, evacuation, OFF | F-ACC-10 |
 | cab.py (WP-1) | `is_selectable(cab, floor)` | Every floor button press | F-ACC-01, 05, 08, N-SEC-02/03 |
 | safety.py (WP-2) | `is_staff(id)` | Staff reset | F-FLT-08, question 20c |
 | AccessControl | `record(CheckRecord)` → eventlog.py | Every check | F-ACC-11 |
@@ -382,11 +365,12 @@ fails secure. (Open question 10.)
 | 19 | One alert per Turn ON or failed reload; staff list wins; UNAVAILABLE reads are recorded. |
 | 20c | `AccessControl.is_staff()` is the EC's only staff check. |
 | 20d | Staff reads are recorded with result STAFF. |
+| 20e | Only a staff card may reload the table; a refusal keeps the current table, alerts and is recorded (work-log D-24). |
+| 18 | Re-pressing a registered floor after the unlock ended is ignored silently (decided in WP-1, `cab.py`). |
 
-**Left for other packages:**
-- Item 18 (re-pressing a floor that is registered but no longer unlocked)
-  belongs to WP-1.
-- Reload authorization (adding a credential id to
-  `on_credential_table_reload`) waits until WP-6 is done.
-- Message precedence across modules (F-CAB-26) needs an arbiter in
-  WP-1/WP-6, which can be plugged in through `show_message`.
+**Settled with the other packages** (14 Nov):
+- Item 18 was decided in WP-1 (`cab.py`) and is tested in WP-4.
+- Reload authorization (20e) changed the reload signal in `equipment.py`,
+  `simulator.py` and `controller.py`, agreed with WP-6 (D-24).
+- Message precedence (F-CAB-26): `controller.py` points `show_message` at
+  the cab's priority list (D-22).

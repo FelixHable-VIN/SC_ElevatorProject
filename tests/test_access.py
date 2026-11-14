@@ -31,6 +31,7 @@ from ec.access import (
     MESSAGE_SELECT_FLOOR,
     MESSAGE_TIME,
     AccessControl,
+    ReloadResult,
     CheckRecord,
     CheckResult,
     CredentialTableError,
@@ -397,31 +398,62 @@ class TestFACC09(AccessTestCase):
         self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED)
         self.clock.advance(20.0)
         reloaded_at = self.clock.now
-        self.assertTrue(self.access.reload_table(self.revoked_table()))
+        self.assertIs(self.access.reload_table(self.revoked_table(), STAFF_CARD),
+                      ReloadResult.APPLIED)
         self.assertIs(self.present(RESIDENT_1_12), CheckResult.REVOKED)
         self.assertLess(self.clock.now - reloaded_at, 60.0)
 
     def test_f_acc_09_new_card_accepted_after_reload(self):
         new_card = "77665544"
         self.assertIs(self.present(new_card), CheckResult.UNKNOWN)
-        self.access.reload_table(make_table(default_rows() + [row(new_card, ["20"])]))
+        self.access.reload_table(make_table(default_rows() + [row(new_card, ["20"])]), STAFF_CARD)
         self.assertIs(self.present(new_card), CheckResult.ACCEPTED)
         self.assertTrue(self.selectable(20))
 
     def test_decision_q14_running_unlock_survives_revocation(self):
         self.present(RESIDENT_1_12)
         self.clock.advance(2.0)
-        self.access.reload_table(self.revoked_table())
+        self.access.reload_table(self.revoked_table(), STAFF_CARD)
         self.assertTrue(self.selectable(12))         # finishes its 10 s
         self.clock.advance(8.0)
         self.assertFalse(self.selectable(12))
 
     def test_decision_q14_invalid_reload_keeps_previous_table_and_alerts(self):
         alerts = len(self.sim.staff_alerts)
-        self.assertFalse(self.access.reload_table(corrupted_table()))
+        self.assertIs(self.access.reload_table(corrupted_table(), STAFF_CARD),
+                      ReloadResult.INVALID_TABLE)
         self.assertTrue(self.access.card_service_available)
         self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED)
         self.assertEqual(len(self.sim.staff_alerts), alerts + 1)
+
+    def test_decision_q20e_resident_card_cannot_reload(self):
+        alerts = len(self.sim.staff_alerts)
+        self.assertIs(self.access.reload_table(self.revoked_table(), RESIDENT_1_12),
+                      ReloadResult.NOT_STAFF)
+        self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED,
+                      "the current table stays in use")
+        self.assertEqual(len(self.sim.staff_alerts), alerts + 1)
+        self.assertIn(RESIDENT_1_12, self.sim.staff_alerts[-1])
+
+    def test_decision_q20e_unknown_or_missing_credential_cannot_reload(self):
+        for cid in (UNLISTED_CARD, "", None):
+            self.assertIs(self.access.reload_table(self.revoked_table(), cid),
+                          ReloadResult.NOT_STAFF, repr(cid))
+        self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED)
+
+    def test_decision_q20e_staff_card_is_matched_like_a_card_read(self):
+        """Same normalisation as the reader: case and spaces don't matter."""
+        self.assertIs(self.access.reload_table(self.revoked_table(),
+                                               f" {STAFF_CARD.lower()} "),
+                      ReloadResult.APPLIED)
+
+    def test_decision_q20e_staff_reload_restores_service_without_a_table(self):
+        """DEC-32: staff can reload a table when the current one is invalid."""
+        access = AccessControl(self.clock, self.sim, self.config)
+        access.load_table(corrupted_table())
+        self.assertIs(access.reload_table(make_table(default_rows()), STAFF_CARD),
+                      ReloadResult.APPLIED)
+        self.assertTrue(access.card_service_available)
 
 
 # ======================================================================
@@ -456,8 +488,8 @@ class TestFACC10(AccessTestCase):
         log = _CommandLog(self.sim)
         access = AccessControl(self.clock, log, self.config)
         access.load_table(corrupted_table())
-        access.reload_table(make_table(default_rows()))
-        access.reload_table(corrupted_table())
+        access.reload_table(make_table(default_rows()), STAFF_CARD)
+        access.reload_table(corrupted_table(), STAFF_CARD)
         for cid in (RESIDENT_1_12, UNLISTED_CARD, GUEST_EXPIRED, STAFF_CARD):
             access.present_card(CAB, cid)
         access.is_selectable(CAB, 15)
@@ -570,7 +602,8 @@ class TestFACC12(AccessTestCase):
 
     def test_decision_q14_valid_reload_restores_card_service(self):
         access = self.turn_on_with(corrupted_table())
-        self.assertTrue(access.reload_table(make_table(default_rows())))
+        self.assertIs(access.reload_table(make_table(default_rows()), STAFF_CARD),
+                      ReloadResult.APPLIED)
         self.assertTrue(access.card_service_available)
         self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED)
 
@@ -601,7 +634,7 @@ class TestFACC13(AccessTestCase):
 
     def test_decision_q19_staff_list_wins_over_table(self):
         rows = default_rows() + [row(STAFF_CARD, ["3"], status="REVOKED")]
-        self.access.reload_table(make_table(rows))
+        self.access.reload_table(make_table(rows), STAFF_CARD)
         self.assertIs(self.present(STAFF_CARD), CheckResult.STAFF)
 
     def test_decision_q20c_is_staff_is_the_single_staff_check(self):
@@ -727,7 +760,7 @@ class TestCardDecisions(AccessTestCase):
 
     def test_decision_q10_unrecognised_status_rejected(self):
         odd = "0F0F0F0F"
-        self.access.reload_table(make_table(default_rows() + [row(odd, ["3"], status="LOST")]))
+        self.access.reload_table(make_table(default_rows() + [row(odd, ["3"], status="LOST")]), STAFF_CARD)
         self.assertIs(self.present(odd), CheckResult.INVALID_STATUS)
         self.assertFalse(self.selectable(3))
 
@@ -735,7 +768,7 @@ class TestCardDecisions(AccessTestCase):
         both = "0E0E0E0E"
         rows = default_rows() + [row(both, ["3"], status="REVOKED",
                                      valid_until="2026-11-12T12:00:00")]
-        self.access.reload_table(make_table(rows))
+        self.access.reload_table(make_table(rows), STAFF_CARD)
         self.assertIs(self.present(both), CheckResult.REVOKED)
 
     def test_decision_q11_press_at_exactly_10_s_rejected(self):
@@ -750,7 +783,7 @@ class TestCardDecisions(AccessTestCase):
     def test_decision_q11_card_not_yet_valid_rejected(self):
         early = "0C0C0C0C"
         rows = default_rows() + [row(early, ["3"], valid_from="2026-11-13T00:00:00")]
-        self.access.reload_table(make_table(rows))
+        self.access.reload_table(make_table(rows), STAFF_CARD)
         self.assertIs(self.present(early), CheckResult.EXPIRED)
 
     def test_decision_q11_unlock_granted_before_expiry_runs_full_time(self):
@@ -967,18 +1000,71 @@ class TestIntegrationWithController(IntegrationTestCase):
     def test_f_acc_09_reload_through_controller_rejects_revoked_card(self):
         rows = default_rows()
         rows[0]["status"] = "REVOKED"                 # RESIDENT_1_12
-        self.sim.reload_credential_table(make_table(rows))
+        self.sim.reload_credential_table(make_table(rows), STAFF_CARD)
         self.sim.present_card(2, RESIDENT_1_12)
         self.assertEqual(self.message(2), MESSAGE_CARD_NOT_ACCEPTED)
         self.assertTrue(self.card_checks()[-1].detail.endswith(CheckResult.REVOKED.value))
         self.assertTrue(self.ec.log.find("CREDENTIAL_TABLE_RELOADED"))
 
     def test_f_acc_09_invalid_reload_through_controller_keeps_previous_table(self):
-        self.sim.reload_credential_table(corrupted_table())
+        self.sim.reload_credential_table(corrupted_table(), STAFF_CARD)
         self.sim.present_card(2, RESIDENT_1_12)
         self.assertEqual(self.message(2), MESSAGE_SELECT_FLOOR)
         self.assertFalse(self.ec.log.find("CREDENTIAL_TABLE_RELOADED"))
+        (rejected,) = self.ec.log.find("CREDENTIAL_TABLE_RELOAD_REJECTED")
+        self.assertIn(ReloadResult.INVALID_TABLE.value, rejected.detail)
         self.assertTrue(any("reload rejected" in a for a in self.sim.staff_alerts))
+
+    # question 20e: only a staff card may reload --------------------------
+
+    def revoked_table(self):
+        rows = default_rows()
+        rows[0]["status"] = "REVOKED"                 # RESIDENT_1_12
+        return make_table(rows)
+
+    def test_decision_q20e_reload_by_resident_card_refused_end_to_end(self):
+        alerts = len(self.sim.staff_alerts)
+        self.sim.reload_credential_table(self.revoked_table(), RESIDENT_1_12)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.message(2), MESSAGE_SELECT_FLOOR, "old table in use")
+        self.assertFalse(self.ec.log.find("CREDENTIAL_TABLE_RELOADED"))
+        (rejected,) = self.ec.log.find("CREDENTIAL_TABLE_RELOAD_REJECTED")
+        self.assertEqual(rejected.detail,
+                         f"credential {RESIDENT_1_12}: {ReloadResult.NOT_STAFF.value}")
+        self.assertEqual(len(self.sim.staff_alerts), alerts + 1)
+
+    def test_decision_q20e_staff_reload_is_recorded_with_the_staff_credential(self):
+        self.sim.reload_credential_table(self.revoked_table(), STAFF_CARD)
+        (reloaded,) = self.ec.log.find("CREDENTIAL_TABLE_RELOADED")
+        self.assertEqual(reloaded.detail, f"credential {STAFF_CARD}")
+        self.assertEqual(self.ec.log.verify(), [], "hash chain intact")
+
+    def test_decision_q20e_refused_reload_is_not_used_at_next_turn_on(self):
+        self.sim.reload_credential_table(self.revoked_table(), UNLISTED_CARD)
+        self.sim.turn_power_key(False)
+        self.clock.advance(60.0)
+        self.sim.turn_power_key(True)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.card_checks()[-1].detail,
+                         f"credential {RESIDENT_1_12}: {CheckResult.ACCEPTED.value}")
+
+    def test_decision_q20e_applied_reload_survives_turn_off_and_on(self):
+        self.sim.reload_credential_table(self.revoked_table(), STAFF_CARD)
+        self.sim.turn_power_key(False)
+        self.clock.advance(60.0)
+        self.sim.turn_power_key(True)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.card_checks()[-1].detail,
+                         f"credential {RESIDENT_1_12}: {CheckResult.REVOKED.value}")
+
+    def test_decision_q20e_staff_reload_restores_card_service_end_to_end(self):
+        """DEC-32: corrupted table at Turn ON, a staff card reloads a good one."""
+        self.build(table=corrupted_table())
+        self.sim.reload_credential_table(make_table(default_rows()), STAFF_CARD)
+        self.assertTrue(self.ec.access.card_service_available)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.press(2, 12)
+        self.assertIn(12, self.pending(2))
 
     def test_f_acc_10_card_reader_off_in_service_end_to_end(self):
         self.sim.turn_mode_key(2, OperatingMode.SERVICE)

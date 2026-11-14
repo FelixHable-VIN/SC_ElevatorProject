@@ -35,6 +35,7 @@ full suite on every push and every PR; `main` has never been red.
 | 13 Nov | #10 | `ec/cab.py`: Pending Queue, travel, stopping, displays (F-CAB) | Nhan |
 | 13 Nov | — | `controller.py`, `eventlog.py`; recall and Turn OFF in `cab.py`; suspend / cancel_all in `dispatcher.py` (in review) | Cao Xuan Cuong |
 | 14 Nov | #11 | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
+| 14 Nov | — | WP-4 follow-up: access control tested end to end through the real cab and controller; reload authorization (D-24) in `access.py`, `controller.py`, `equipment.py`, `simulator.py` (in review) | Minh Hien |
 
 ### State at 13 Nov (evening)
 
@@ -184,6 +185,27 @@ does not say whether the bell is powered between main power loss and
 backup power on (question 39). We treat it as unpowered, because
 recording an alarm that may not have sounded is the worse failure.
 
+**D-24 · Only a staff card may reload the CREDENTIAL TABLE**
+Table 5 and DEC-06 load the table "on an authorized staff reload", and
+DEC-32 keeps the STAFF CREDENTIAL LIST separate "so staff can still
+authenticate and reload a table", but no requirement says how the
+authorization is given, and the reload signal carried no credential
+(question 20e). Anyone able to send a reload could have replaced every
+resident's permitted floors. We added the authorizing card to the signal:
+`on_credential_table_reload(table, credential_id, at)`.
+`AccessControl.reload_table(table, credential_id)` decides, using the
+same `is_staff()` check as card unlock and staff reset (question 20c):
+`APPLIED`, `NOT_STAFF` or `INVALID_TABLE`. A refusal keeps the current
+table, sends one staff alert and is recorded as
+`CREDENTIAL_TABLE_RELOAD_REJECTED`; an applied reload is recorded with
+the staff credential and is also the table used at the next Turn ON.
+Rejected alternatives: a key switch (the SRS gives the reload no key,
+unlike Turn ON and the modes), or trusting the Building Management
+Office link (DEC-32 explicitly ties reloading to staff authentication).
+F-ACC-09's acceptance criterion is unchanged: a staff reload of a table
+that revokes a card takes effect at once. Agreed with WP-6 on 14 Nov.
+Verified by the `test_decision_q20e_*` tests in `tests/test_access.py`.
+
 ### Process
 
 **D-15 · Tests are named after the acceptance criterion they verify**
@@ -245,6 +267,8 @@ merge. No direct pushes to `main`.
 - **Q-7, Q-8** the two door ambiguities (D-12, D-13) — these were
   resolved after the first round of questions was sent and have not yet
   been put to them.
+- **Q-20e** how a CREDENTIAL TABLE reload is authorized (D-24); our
+  answer is in the code, theirs is still to come.
 - **Q-6** the waiting-time target against the fixed dispatching rule.
   Group 1 replied on 10 Nov that this is pending a normal-traffic
   simulation they have not run. With our clock a 60-minute run of the

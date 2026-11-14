@@ -90,6 +90,14 @@ class CheckResult(Enum):
         return self in (CheckResult.ACCEPTED, CheckResult.STAFF)
 
 
+class ReloadResult(Enum):
+    """Outcome of a staff reload of the CREDENTIAL TABLE (question 20e)."""
+
+    APPLIED = "APPLIED"                # staff card and valid table: now in use
+    NOT_STAFF = "NOT_STAFF"            # card not on the STAFF CREDENTIAL LIST
+    INVALID_TABLE = "INVALID_TABLE"    # staff card, but the table is invalid
+
+
 @dataclass(frozen=True)
 class Credential:
     """One parsed CREDENTIAL TABLE row. Floors are Floor Indices."""
@@ -299,19 +307,27 @@ class AccessControl:
             return False
         return True
 
-    def reload_table(self, table: object) -> bool:
-        """Authorized staff reload (F-ACC-09), applied at once, no restart.
+    def reload_table(self, table: object, credential_id: str) -> ReloadResult:
+        """Staff reload (F-ACC-09), applied at once, no restart.
 
-        Running unlocks finish their time; an invalid table is rejected and
-        the previous one stays in use (question 14).
+        Only a card on the STAFF CREDENTIAL LIST may reload (DEC-32,
+        question 20e); any other card is refused and the current table
+        stays in use. Running unlocks finish their time; an invalid table is
+        rejected and the previous one stays in use (question 14). Every
+        refusal sends one staff alert.
         """
+        if not credential_id or not self.is_staff(credential_id):
+            self._alert(f"CREDENTIAL TABLE reload refused: credential "
+                        f"{normalise_id(credential_id or '-')} is not a staff card; "
+                        "current table kept")
+            return ReloadResult.NOT_STAFF
         try:
             self._table = parse_credential_table(table, self.config)
         except CredentialTableError as problem:
             self._alert(f"CREDENTIAL TABLE reload rejected ({problem}); "
                         "previous table kept")
-            return False
-        return True
+            return ReloadResult.INVALID_TABLE
+        return ReloadResult.APPLIED
 
     # ----- checks (F-ACC-02 to F-ACC-06, F-ACC-11, F-ACC-13) ------------
 

@@ -103,7 +103,7 @@ define — see item 5 of the review report.
 Raised while building `ec/access.py`. Every "Our decision" below is
 implemented and verified by the test named next to it in
 `tests/test_access.py`. Item 18 was decided in WP-1 (`ec/cab.py`). Item 20e
-needs an interface change owned by WP-6. The full design note is `docs/wp4-access-control.md`.
+was decided together with WP-6 (work-log D-24). The full design note is `docs/wp4-access-control.md`.
 
 ## 9. CREDENTIAL TABLE has no format and no checksum definition
 
@@ -383,14 +383,24 @@ card, key, or by the Building Management Office link itself).
 *Question:* how is a reload authorized, and what does the EC do with an
 unauthorized one?
 
-*Proposed decision (needs WP-6, not implemented):* a reload carries the
-staff credential that authorized it:
-`on_credential_table_reload(table, credential_id, at)`. `controller.py`
-calls `access.is_staff(credential_id)` (item 20c) and applies the table
-only on a yes; a refused reload is recorded and sends a staff alert, and
-the current table stays in use. `ec/access.py` needs no change. Until
-then, a reload is treated as authorized, which is what F-ACC-09's
-acceptance criterion assumes.
+*Our decision (agreed with WP-6, work-log D-24):* a reload carries the
+staff card that authorized it:
+`EquipmentObserver.on_credential_table_reload(table, credential_id, at)`.
+`AccessControl.reload_table(table, credential_id)` applies the table only
+for a card on the STAFF CREDENTIAL LIST, using the same `is_staff()`
+check as everything else (item 20c), and returns `APPLIED`, `NOT_STAFF`
+or `INVALID_TABLE`. A refused reload keeps the current table and sends
+one staff alert; `controller.py` records every outcome
+(`CREDENTIAL_TABLE_RELOADED` with the staff credential, or
+`CREDENTIAL_TABLE_RELOAD_REJECTED` with the reason), and only an applied
+table is used at the next Turn ON. Because the staff list does not depend
+on the table, staff can still reload when the current table is invalid
+(DEC-32). We rejected a key switch (the SRS gives the reload none) and
+trusting the office link itself (DEC-32 ties reloading to staff
+authentication).
+
+*Verified by:* `test_decision_q20e_*` (unit and end to end) and
+`test_f_acc_09_*`.
 
 ---
 

@@ -42,7 +42,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Union
 from pathlib import Path
 
-from .access import AccessControl
+from .access import AccessControl, ReloadResult
 from .cab import Cab
 from .clock import SimulationClock
 from .conditions import (
@@ -316,11 +316,19 @@ class ElevatorController(EquipmentObserver):
         self.monitor.on_staff_reset(cab_id, credential_id, at)
         self.conditions.on_staff_reset(cab_id, credential_id, at)
 
-    def on_credential_table_reload(self, table: dict, at: float = 0.0) -> None:
-        """F-ACC-09: authorized reload, applied at once."""
-        if self.access.reload_table(table):
+    def on_credential_table_reload(self, table: dict, credential_id: str,
+                                   at: float = 0.0) -> None:
+        """F-ACC-09, DEC-32, question 20e. access.py decides (staff card,
+        valid table) and alerts on a refusal; the controller records the
+        outcome and keeps the applied table for the next Turn ON."""
+        result = self.access.reload_table(table, credential_id)
+        detail = f"credential {credential_id or '-'}"
+        if result is ReloadResult.APPLIED:
             self.credential_table = table
-            self.log.append("CREDENTIAL_TABLE_RELOADED", "", source="controller")
+            self.log.append("CREDENTIAL_TABLE_RELOADED", detail, source="controller")
+        else:
+            self.log.append("CREDENTIAL_TABLE_RELOAD_REJECTED",
+                            f"{detail}: {result.value}", source="controller")
 
     # ==================================================================
     # callbacks the modules call back into
