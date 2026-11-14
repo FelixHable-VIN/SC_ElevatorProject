@@ -609,3 +609,89 @@ direction again. Precedence against OVERLOAD and card messages is left to
 WP-1 and WP-6, who own the message display. Verified by
 `test_f_flt_07_door_fault_alert_and_out_of_service` and
 `test_f_flt_05_fault_between_floors_message_and_no_open`.
+
+---
+
+# WP-5 Overriding conditions (F-EM-01 … F-EM-06, F-FIR-01 … F-FIR-08, F-OVL-01 … F-OVL-04, F-ALM-01 … F-ALM-03)
+
+## 37. How the system-level staff reset after a fire is given
+
+The recovery paragraph under Table 3.5 requires, after a fire or power
+event, that "the system-level staff reset has been received
+(F-FIR-08, F-PWR-08)" — a reset distinct from the per-cab reset of
+F-FLT-08. DEC-20 only says a reset "applies to one cab or to all cabs"
+and is given with the staff key control. It does not say which of the
+two releases the fire override, nor whether a reset at a single cab
+releases it for the building.
+
+*Our decision:* the fire override is a building-wide condition, so it is
+released by a reset at any cab or by an all-cabs reset, and only after
+the alarm itself has cleared. Cab-level latches stay with `safety.py`
+and are unaffected. Verified by
+`test_f_fir_08_alarm_cleared_plus_reset_releases` and
+`test_f_fir_08_a_cab_with_another_condition_stays_unavailable`.
+
+## 38. F-OVL-03 needs a latched condition the fault taxonomy does not have
+
+F-OVL-03 requires an overload reported while the cab is moving to be
+treated as "an abnormal load condition" that inhibits further movement
+and "require[s] staff reset after the condition is resolved" — that is,
+a latched condition. The equipment fault list of DEC-21 and the fault
+handling of F-FLT-01 to F-FLT-09 contain no load fault, so there is no
+defined kind for it to latch as.
+
+*Our decision:* the condition is latched **once**, in `safety.py`.
+`conditions.py` reports it with `report_fault(..., source="ABNORMAL_LOAD",
+trigger=<cab still overloaded>)` and reads it back with
+`fault_latched()`, so the existing latch, alert and staff-reset machinery
+applies and a staff reset is refused while the cab is still overloaded
+(N-SAF-07). An earlier version held a second copy in `conditions.py`; a
+reset cleared the copy in `safety.py` first and briefly reported the cab
+available while the other copy still refused to move it (PR #8 review,
+B3). Verified by `test_f_ovl_03_one_latch_held_by_safety`,
+`test_f_ovl_03_reset_while_still_overloaded_keeps_the_cab_out` and
+`test_f_ovl_03_one_reset_after_the_load_drops_releases_both`.
+
+## 39. Is the Alarm Bell powered between main power loss and backup power on
+
+F-ALM-01 requires the bell to work "whenever the EC and Alarm Bell are
+powered". DEC-16 says that *on backup power* the EC, displays, door
+equipment and Alarm Bell remain powered, and F-PWR-01 assumes the EC
+stays powered when main power is lost. Neither says whether the bell is
+powered in the interval after main power is lost and before backup power
+is confirmed.
+
+*Our decision:* the bell is treated as unpowered until either main or
+backup power is available, because claiming an alarm was raised when it
+may not have sounded is the worse failure. Verified by
+`test_f_alm_01_the_bell_is_silent_without_power` and
+`test_f_alm_01_the_bell_works_on_backup_power`.
+
+## 40. Open Door Requests at FIRE RECALL FLOOR
+
+F-FIR-01 rejects new ordinary Elevator Requests and Floor Stop Requests
+while the alarm is active. F-FIR-05 then parks each cab at FIRE RECALL
+FLOOR with its doors open. The SRS does not say whether the Open Door
+button still works there, and F-DR-03 is not listed among the requests
+that fire handling suspends.
+
+*Our decision:* out of scope for this module — the doors are already
+open and `doors.py` owns the button. Flagged so that WP-1 and WP-6 do
+not each assume the other handles it. No behaviour was implemented on
+this reading.
+
+## 41. Message precedence covers three messages, many more exist
+
+F-CAB-26 names three cab messages and gives OVERLOAD precedence. The
+implementation has more: "FIRE RECALL BLOCKED" (F-FIR-07),
+"OUT OF SERVICE - PRESS ALARM FOR ASSISTANCE" (F-FLT-05, F-ALM-03,
+question 36), "please clear the doorway" (F-DR-07), "floor not
+permitted" (F-CAB-02) and three card messages (F-ACC-03, F-ACC-04,
+F-ACC-12). Four modules write them: `access.py`, `doors.py`,
+`safety.py` and `conditions.py`.
+
+*Our decision:* within `conditions.py`, OVERLOAD outranks FIRE RECALL
+BLOCKED, following the F-CAB-26 rule. The cab message display has one
+arbiter, the per-cab message priority in `cab.py`; `controller.py`
+routes every module's message into it. Verified by
+`test_f_fir_07_overload_outranks_the_fire_message`.

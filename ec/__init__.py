@@ -7,6 +7,7 @@ not on the simulator implementation.
 
 from .clock import SimulationClock
 from .cab import Cab, PendingQueue
+from .conditions import ConditionsController, Rank
 from .config import Config, ConfigurationError
 from .dispatcher import CabView, Dispatcher, ElevatorRequest
 from .doors import DoorController
@@ -32,6 +33,8 @@ __all__ = [
     "SimulationClock",
     "Cab",
     "PendingQueue",
+    "ConditionsController",
+    "Rank",
     "Config",
     "ConfigurationError",
     "CabView",
