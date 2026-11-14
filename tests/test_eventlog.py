@@ -137,6 +137,34 @@ class TestNRel05Storage(EventLogTestCase):
         self.assertTrue(restarted.load_problems)
         self.assertEqual(len(self.sim.staff_alerts), alerts + 1)
 
+    def test_n_rel_05_a_record_cut_short_by_power_loss_does_not_stop_the_restart(self):
+        self.fill(3)
+        with self.path.open("a", encoding="utf-8") as stored:
+            stored.write('{"seq": 4, "time": 4.0, "sta')     # power lost mid-write
+        alerts = len(self.sim.staff_alerts)
+        restarted = EventLog(SimulationClock(), self.sim, self.config, path=self.path)
+        self.assertEqual(len(restarted), 3)
+        self.assertTrue(restarted.load_problems)
+        self.assertEqual(len(self.sim.staff_alerts), alerts + 1)
+        self.assertEqual(restarted.append("AFTER_RESTART").seq, 4)
+        # The new record starts on a line of its own and survives the next restart.
+        again = EventLog(SimulationClock(), self.sim, self.config, path=self.path)
+        self.assertEqual([r.kind for r in again.records],
+                         ["TEST", "TEST", "TEST", "AFTER_RESTART"])
+
+    def test_n_sec_04_an_unreadable_stored_record_is_reported_not_fatal(self):
+        self.fill(3)
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        altered = json.loads(lines[1])
+        altered["extra"] = "inserted by hand"
+        lines[1] = json.dumps(altered)
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertTrue(any("not a readable record" in p for p in self.log.verify()))
+        restarted = EventLog(SimulationClock(), self.sim, self.config, path=self.path)
+        self.assertEqual(len(restarted), 2)
+        self.assertTrue(restarted.load_problems)
+        self.assertTrue(restarted.verify())
+
 
 class TestAdapters(EventLogTestCase):
 

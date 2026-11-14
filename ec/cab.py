@@ -174,6 +174,7 @@ class Cab(EquipmentObserver):
             "info": 20,
         }
         self._message_shown = ""
+        self._display_available = False
         self._not_permitted_timer: Optional[EventHandle] = None
         self._arrival_indicators: Set[Tuple[int, Direction]] = set()
         self._pending_mode: Optional[OperatingMode] = None
@@ -534,7 +535,13 @@ class Cab(EquipmentObserver):
             status.motion is MotionState.STOPPED and status.in_door_zone
         )
         self.doors.on_load(status.load_kg, status.load_valid)
-        if self.floor is not None and (old_floor != self.floor or old_direction != self.direction or old_mode != self.mode):
+        # After a staff reset safety.py leaves only the bare floor label on
+        # the displays; redraw them when availability changes (F-CAB-20).
+        available = self.safety is None or bool(self.safety.is_available(self.cab_id))
+        availability_changed = available != self._display_available
+        self._display_available = available
+        if self.floor is not None and (old_floor != self.floor or old_direction != self.direction
+                                       or old_mode != self.mode or availability_changed):
             self._refresh_displays()
         self._refresh_message()
         if status.motion is MotionState.STOPPED:
@@ -616,8 +623,21 @@ class Cab(EquipmentObserver):
         if target is not None and floor == target and in_door_zone:
             self._cancel_leveling_timeout()
             self._stopping_for = None
-            if self._turnaround_at == floor:
+            turnaround = self._turnaround_at == floor
+            if turnaround:
                 self._turnaround_at = None
+            # F-MOD-11, F-MOD-22: a HOLD or SERVICE request made while moving
+            # takes effect at the next stop, and a turnaround stop is a stop.
+            # Checked before the turnaround branch: otherwise the request is
+            # never applied and the cab stays parked, closed and unavailable.
+            staff_stop = self._pending_mode in (OperatingMode.HOLD, OperatingMode.SERVICE)
+            if turnaround and not staff_stop:
+                if self._pending_mode is OperatingMode.AUTO:
+                    self._pending_mode = None
+                    self._force_next_stop = False
+                    self.mode = OperatingMode.AUTO
+                    self.doors.set_mode(self.mode)
+                    self._refresh_displays()
                 if self.pending or self._hall_calls:
                     self._last_direction = self._last_direction.opposite()
                 else:
@@ -740,6 +760,12 @@ class Cab(EquipmentObserver):
 
     def set_mode(self, mode: OperatingMode) -> None:
         if mode is self.mode:
+            if self._pending_mode is not None:
+                # The key went back to the current mode before the cab
+                # reached its stop: the earlier request no longer applies.
+                self._pending_mode = None
+                self._force_next_stop = False
+                self._notify_dispatcher()
             return
         if mode is OperatingMode.HOLD and self.mode is not OperatingMode.AUTO:
             return  # F-MOD-17

@@ -154,8 +154,9 @@ class EventLog:
         """N-SEC-04 over the log in memory and, if stored, the file as well."""
         problems = verify_records(self._records)
         if self._path is not None and self._path.exists():
-            stored = [f"stored copy: {p}" for p in verify_records(self._read_file())]
-            problems.extend(stored)
+            stored, unreadable = self._read_file()
+            problems.extend(f"stored copy: {p}"
+                            for p in unreadable + verify_records(stored))
         return problems
 
     # ==================================================================
@@ -248,22 +249,48 @@ class EventLog:
     # non-volatile storage (N-REL-05)
     # ==================================================================
 
-    def _read_file(self) -> List[LogRecord]:
+    def _read_file(self) -> Tuple[List[LogRecord], List[str]]:
+        """The stored records, and one problem per line that is not a record.
+
+        A line cut short by a power loss during a write, or edited by hand,
+        is reported and skipped rather than stopping the EC from starting;
+        the gap it leaves then also fails the chain check (N-SEC-04).
+        """
         assert self._path is not None
-        records = []
-        with self._path.open(encoding="utf-8") as stored:
-            for line in stored:
-                if line.strip():
+        records: List[LogRecord] = []
+        unreadable: List[str] = []
+        with self._path.open(encoding="utf-8", errors="replace") as stored:
+            for number, line in enumerate(stored, start=1):
+                if not line.strip():
+                    continue
+                try:
                     records.append(LogRecord(**json.loads(line)))
-        return records
+                except (ValueError, TypeError):
+                    unreadable.append(
+                        f"line {number}: not a readable record (truncated or altered)")
+        return records, unreadable
+
+    def _ends_with_newline(self) -> bool:
+        assert self._path is not None
+        with self._path.open("rb") as raw:
+            raw.seek(0, 2)
+            if raw.tell() == 0:
+                return True
+            raw.seek(-1, 2)
+            return raw.read(1) == b"\n"
 
     def _load(self) -> None:
         """Restart: continue the stored chain; report it if it was tampered."""
-        self._records = self._read_file()
+        self._records, unreadable = self._read_file()
+        if not self._ends_with_newline():
+            # A write cut short: start the next record on a line of its own,
+            # or it would be glued to the broken one and be lost with it.
+            with self._path.open("a", encoding="utf-8") as stored:
+                stored.write("\n")
         # Whether the last records reached the office before the outage is
         # unknown, so all are offered again; the office copy keys on seq.
         self._exported = 0
-        self.load_problems = verify_records(self._records)
+        self.load_problems = unreadable + verify_records(self._records)
         if self.load_problems:
             self.equipment.send_staff_alert(
                 "event log failed its integrity check at start: "

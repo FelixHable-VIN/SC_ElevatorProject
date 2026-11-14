@@ -285,6 +285,17 @@ class TestStaffInputs(ControllerTestCase):
         self.sim.staff_reset(2, STAFF)
         self.assertFalse(self.cab(2).doors.faulted)
 
+    def test_f_cab_20_position_displays_are_redrawn_after_a_staff_reset(self):
+        self.sim.set_emergency_stop(2, True)
+        self.clock.advance(0.5)
+        self.assertEqual(self.position(2), "OUT OF SERVICE")
+        self.sim.set_emergency_stop(2, False)
+        self.sim.staff_reset(2, STAFF)
+        self.clock.advance(0.5)
+        self.assertTrue(self.ec.monitor.is_available(2))
+        self.assertEqual(self.position(2), "3 —")
+        self.assertEqual(self.sim.displays.get("floor7.cab2"), "3 —")
+
     def test_n_sec_01_no_mode_change_while_off(self):
         self.sim.turn_power_key(False)
         self.sim.turn_mode_key(1, OperatingMode.HOLD)

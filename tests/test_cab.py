@@ -394,6 +394,53 @@ class TestCabFireRecall(GuardedCabCase):
         self.assertEqual(self.sim.displays["cab1.position"], "FIRE RECALL")
 
 
+class TestCabModeRequestedWhileMoving(GuardedCabCase):
+    """F-MOD-11, F-MOD-22: a mode requested while moving applies at the next
+    stop. A turnaround stop (nothing left ahead, F-CAB-14) is a stop too."""
+
+    def start_turnaround(self):
+        """Depart for 14, then cancel it (F-CAB-05). With nothing left ahead
+        the cab commits to a stop at the next reachable floor."""
+        self.sim.press_floor_button(1, 14)
+        self.sim.release_floor_button(1, 14)
+        self.clock.advance(0.2)
+        self.assertIs(self.cab.motion, MotionState.MOVING)
+        self.sim.hold_floor_button(1, 14, self.config.CANCEL_HOLD_TIME + 0.1)
+        self.assertFalse(self.cab.pending_queue)
+        for _ in range(100):
+            if self.sim.cab(1).slow_down_commanded:
+                return
+            self.clock.advance(0.05)
+        self.fail("the cab never committed to a turnaround stop")
+
+    def test_f_mod_11_hold_requested_before_a_turnaround_stop_is_entered_there(self):
+        self.start_turnaround()
+        self.cab.set_mode(OperatingMode.HOLD)
+        self.clock.advance(30)
+        self.assertIs(self.cab.motion, MotionState.STOPPED)
+        self.assertIs(self.cab.mode, OperatingMode.HOLD)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)
+
+    def test_f_mod_22_service_requested_before_a_turnaround_stop_is_entered_there(self):
+        self.start_turnaround()
+        self.cab.set_mode(OperatingMode.SERVICE)
+        self.clock.advance(30)
+        self.assertIs(self.cab.motion, MotionState.STOPPED)
+        self.assertIs(self.cab.mode, OperatingMode.SERVICE)
+        self.assertIs(self.cab.doors.state, DoorState.OPEN)
+
+    def test_f_mod_11_key_back_to_auto_before_the_stop_withdraws_hold(self):
+        self.sim.press_floor_button(1, 14)
+        self.sim.release_floor_button(1, 14)
+        self.clock.advance(1.0)
+        self.cab.set_mode(OperatingMode.HOLD)
+        self.cab.set_mode(OperatingMode.AUTO)
+        self.clock.advance(60)
+        self.assertIs(self.cab.mode, OperatingMode.AUTO)
+        self.assertEqual(self.moves(), ["cab 1: floor 14"])
+        self.assertTrue(self.cab.view().in_service)
+
+
 class TestCabTurnOff(GuardedCabCase):
     """The cab's share of Turn OFF / ON: F-SYS-02, F-SYS-04 to F-SYS-08."""
 
