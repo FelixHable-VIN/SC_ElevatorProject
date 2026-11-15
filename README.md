@@ -74,6 +74,16 @@ interface, exactly as the tests drive it.
 python3 -m ui.live          # opens http://127.0.0.1:8765/ ; Windows: py -m ui.live
 ```
 
+It opens in the **Simple** view. Pick two floors and press *Send*: a
+person calls an elevator, gets in, shows a key card if the floor needs
+one, rides and gets out, and the list says what happened in plain words
+(a visitor without a card is refused floors other than B1 and 1). The
+*Make something happen* buttons start a fire alarm, a power cut, an
+Emergency Stop, a breakdown or a blocked door on the chosen elevator, each
+with a short explanation; *Fix it* and *The fire is over* repair and
+staff-reset again.
+
+The **Advanced** switch shows the full panel instead.
 Click ▲/▼ at any landing; click a cab (or its card) for its panel: floor
 buttons, Open/Close/Alarm (hold them to hold them), Emergency Stop,
 cards, load, doorway, faults and repair, sensor signals, the mode key

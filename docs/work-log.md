@@ -132,6 +132,14 @@ declared gap. Event-log records are mirrored into the trace as `EC`
 entries, so the viewer shows decisions taken inside the EC (a cab
 leaving service, a mode change, a recall) and not only the boundary.
 
+The full panel proved too much for anyone who has not read the SRS, so
+the console opens in a *Simple* view: send a person between two floors
+and watch them ride (`ui/passengers.py` presses buttons, shows a card,
+steps in and out, all through the same test-control interface), plus
+one-click buttons for fire, power cut, Emergency Stop, breakdown,
+blocked door, *Fix it* (repair, then staff reset) and the system key,
+each explained in one sentence. The full panel is one switch away.
+
 ### Filling gaps in the SRS
 
 **D-9 · We specified and built F-INT-12 and F-INT-13**

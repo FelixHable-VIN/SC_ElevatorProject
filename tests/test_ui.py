@@ -362,6 +362,90 @@ class LiveConsoleTest(unittest.TestCase):
         self.assertIn("const LIVE = false;", render(build(["journey"])))
 
 
+class SimpleConsoleTest(unittest.TestCase):
+    """The simple live view: people who ride by themselves, one-click repairs."""
+
+    def setUp(self):
+        self.console = Console()
+        state = self.console.state()
+        self.session, self.next = state["session"], state["next"]
+
+    def step(self, dt=0.0, *actions):
+        reply = self.console.step({"session": self.session, "since": self.next,
+                                   "dt": dt, "actions": list(actions)})
+        self.next = reply["next"]
+        return reply
+
+    def status(self):
+        return self.console.state()["status"]
+
+    def run_until(self, condition, limit=180.0):
+        waited = 0.0
+        while not condition():
+            self.assertLess(waited, limit, "condition not met")
+            self.step(1.0)
+            waited += 1.0
+
+    def person(self, index=0):
+        return self.status()["people"][index]
+
+    def test_uc_01_a_resident_rides_from_7_to_12_by_themselves(self):
+        reply = self.step(0.0, {"do": "ride", "from": 7, "to": 12, "card": True})
+        self.assertEqual(reply["errors"], [])
+        self.assertEqual(self.person()["state"], "waiting")
+        self.run_until(lambda: self.person()["state"] == "done")
+        self.assertTrue(self.person()["ok"], self.person()["text"])
+        self.assertIn("Arrived at floor 12", self.person()["text"])
+        self.assertTrue(any(e["name"] == "CARD_CHECK" for e in self.console.state()["trace"]["entries"]))
+
+    def test_uc_01_a_visitor_without_a_card_is_refused_a_private_floor(self):
+        self.step(0.0, {"do": "ride", "from": 3, "to": 15, "card": False})
+        self.run_until(lambda: self.person()["state"] == "done")
+        self.assertFalse(self.person()["ok"])
+        self.assertIn("refused", self.person()["text"])
+        self.assertNotIn(15, self.console.session.system.cabs[self.person()["cab"]].pending)
+
+    def test_uc_01_a_ride_to_the_lobby_needs_no_card(self):
+        self.step(0.0, {"do": "ride", "from": 20, "to": 0, "card": False})
+        self.run_until(lambda: self.person()["state"] == "done")
+        self.assertTrue(self.person()["ok"], self.person()["text"])
+
+    def test_a_ride_between_the_same_floor_is_refused(self):
+        reply = self.step(0.0, {"do": "ride", "from": 4, "to": 4})
+        self.assertEqual(len(reply["errors"]), 1)
+        self.assertEqual(self.status()["people"], [])
+
+    def test_f_flt_06_fix_returns_a_broken_cab_to_service(self):
+        self.step(0.0, {"do": "fault", "cab": 2, "kind": "EQUIPMENT_FAULT"})
+        self.step(1.0)
+        self.assertFalse(self.status()["cabs"]["2"]["available"])
+        self.step(0.0, {"do": "fix", "cab": 2})
+        self.run_until(lambda: self.status()["cabs"]["2"]["available"], limit=10)
+        self.assertIsNone(self.status()["cabs"]["2"]["fault"])
+
+    def test_f_flt_06_fix_releases_an_emergency_stop_and_resets_it(self):
+        self.step(0.0, {"do": "estop", "cab": 4, "active": True})
+        self.step(1.0)
+        self.assertFalse(self.status()["cabs"]["4"]["available"])
+        self.step(0.0, {"do": "fix", "cab": 4})
+        self.run_until(lambda: self.status()["cabs"]["4"]["available"], limit=10)
+        self.assertFalse(self.status()["cabs"]["4"]["estop"])
+
+    def test_f_fir_08_fire_over_clears_the_alarm_and_resets_the_building(self):
+        self.step(0.0, {"do": "fire", "active": True})
+        self.step(2.0)
+        self.assertTrue(self.status()["fire_alarm"])
+        self.step(0.0, {"do": "fire_over"})
+        self.run_until(lambda: not self.status()["fire_override"], limit=10)
+        self.assertFalse(self.status()["fire_alarm"])
+
+    def test_a_passenger_notices_a_fire_and_takes_the_stairs(self):
+        self.step(0.0, {"do": "ride", "from": 18, "to": 3})
+        self.step(1.0, {"do": "fire", "active": True})
+        self.run_until(lambda: self.person()["state"] == "done", limit=300)
+        self.assertFalse(self.person()["ok"])
+
+
 class ArchitectureTest(unittest.TestCase):
 
     def test_no_ec_module_imports_the_ui(self):

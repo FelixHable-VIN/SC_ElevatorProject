@@ -47,7 +47,8 @@ from ec.signals import (
 )
 
 from .build_replay import render_page
-from .demo_system import STAFF_CARD, DemoSystem
+from .demo_system import STAFF_CARD, DemoSystem, credential_table, resident
+from .passengers import Passengers
 from .scenarios import BY_KEY, CREDENTIALS, RESIDENT_9, RESIDENT_12, RESIDENT_16, SCENARIOS
 from .trace_export import export_entries, export_header, plain
 
@@ -59,11 +60,18 @@ START_FLOORS = {1: 1, 2: 5, 3: 12, 4: 20, 5: 0}
 #: Largest simulated step one request may ask for (seconds).
 MAX_STEP = 5.0
 
+#: Passengers look around this often while time passes (seconds).
+PASSENGER_STEP = 0.25
+
+#: The key card simple-mode passengers carry: a resident of every floor.
+ANY_FLOOR_CARD = "0A11F100"
+
 #: Largest request body accepted (bytes).
 MAX_BODY = 64 * 1024
 
 #: Cards offered in the page's card menu. Anything else can be typed.
 CARDS = [
+    {"id": ANY_FLOOR_CARD, "label": "Resident · every floor"},
     {"id": RESIDENT_12, "label": "Resident · floors 7, 12"},
     {"id": RESIDENT_9, "label": "Resident · floor 9"},
     {"id": RESIDENT_16, "label": "Resident · floor 16"},
@@ -72,6 +80,11 @@ CARDS = [
 ]
 
 _HEX = set("0123456789ABCDEFabcdef")
+
+
+#: Credentials of an empty live building: the scenario cards plus one
+#: card for every floor, carried by simple-mode passengers.
+LIVE_CREDENTIALS = list(CREDENTIALS) + [resident(ANY_FLOOR_CARD, range(0, 25))]
 
 
 class InputError(ValueError):
@@ -130,11 +143,16 @@ class LiveSession:
                 self.system, "live", f"Live · after “{chosen.title}”", chosen.covers,
                 "The scripted scenario has run to its end; the building is yours now.")
         else:
-            self.system = DemoSystem(START_FLOORS, CREDENTIALS)
+            self.system = DemoSystem(START_FLOORS, LIVE_CREDENTIALS)
             self.header = export_header(
                 self.system, "live", "Live building", "",
-                "Click any landing button, or a cab to open its panel.")
+                "A 25-floor tower with five elevators, yours to play with. Nothing here is real time.")
         self.config = self.system.config
+        if scenario:
+            # The scenario built its own table; give simple-mode passengers
+            # their card there too, through the same authorized reload.
+            self.system.sim.reload_credential_table(credential_table(LIVE_CREDENTIALS))
+        self.people = Passengers(self.system, ANY_FLOOR_CARD)
 
     # --- reading ---------------------------------------------------------
 
@@ -181,6 +199,7 @@ class LiveSession:
             "main_power": sim.main_power,
             "backup_power": sim.backup_power,
             "cabs": cabs,
+            "people": self.people.as_list(),
         }
 
     # --- writing ---------------------------------------------------------
@@ -190,8 +209,12 @@ class LiveSession:
             raise InputError("dt must be a number")
         if not 0 <= seconds <= MAX_STEP:
             raise InputError(f"dt must be between 0 and {MAX_STEP} s")
-        if seconds:
-            self.system.run(float(seconds))
+        left = float(seconds)
+        while left > 1e-9:
+            piece = min(PASSENGER_STEP, left)
+            self.system.run(piece)
+            self.people.step()
+            left -= piece
 
     def apply(self, action: Dict[str, Any]) -> None:
         if not isinstance(action, dict):
@@ -264,6 +287,45 @@ OFFERED_FAULTS = {FaultKind.EQUIPMENT_FAULT, FaultKind.DOOR_FAULT,
                   FaultKind.STOPPING_FAULT, FaultKind.OVERRUN, FaultKind.EMERGENCY_STOP}
 
 
+def _ride(s: LiveSession, a: Dict[str, Any]) -> None:
+    floors = s.config.ALL_FLOORS
+    origin = _int(a.get("from"), min(floors), max(floors), "from")
+    destination = _int(a.get("to"), min(floors), max(floors), "to")
+    if origin == destination:
+        raise InputError("pick two different floors")
+    if sum(p.state != "done" for p in s.people.people) >= 20:
+        raise InputError("twenty people are already on their way; wait a little")
+    s.people.add(origin, destination, _bool(a.get("card", True), "card"))
+
+
+def _fix(s: LiveSession, a: Dict[str, Any]) -> None:
+    """Repair everything at one cab, then the staff reset it needs.
+
+    The reset follows half a simulated second later, after the next
+    status report, because the EC clears a latch only once its cause is
+    gone (F-FLT-06).
+    """
+    cab = s.cab_id(a)
+    sim = s.system.sim
+    sim.clear_fault(cab)
+    if sim.cab(cab).emergency_stop:
+        sim.set_emergency_stop(cab, False)
+    if sim.status(cab).doorway.value != "CLEAR":
+        sim.set_doorway(cab, False)
+    for signal, valid in list(sim.cab(cab).valid.items()):
+        if not valid:
+            sim.set_signal_valid(cab, signal, True)
+    s.system.clock.at(0.5, lambda: sim.staff_reset(cab, STAFF_CARD), label="live-fix-reset")
+
+
+def _fire_over(s: LiveSession, a: Dict[str, Any]) -> None:
+    """The alarm clears, then staff reset the building (F-FIR-08)."""
+    sim = s.system.sim
+    if sim.fire_alarm_active:
+        sim.set_fire_alarm(False)
+    s.system.clock.at(0.5, lambda: sim.staff_reset(None, STAFF_CARD), label="live-fire-reset")
+
+
 def _fault(s: LiveSession, a: Dict[str, Any]) -> None:
     kind = _enum(FaultKind, a.get("kind"), "fault", OFFERED_FAULTS)
     s.system.sim.inject_fault(s.cab_id(a), kind, "injected from the live console")
@@ -301,6 +363,9 @@ def _power(s: LiveSession, a: Dict[str, Any]) -> None:
 
 #: Every input the page may send: the simulator's test-control interface.
 ACTIONS: Dict[str, Callable[[LiveSession, Dict[str, Any]], None]] = {
+    "ride": _ride,
+    "fix": _fix,
+    "fire_over": _fire_over,
     "hall": _hall,
     "floor": _floor_button,
     "open": _held("press_open_door"),
