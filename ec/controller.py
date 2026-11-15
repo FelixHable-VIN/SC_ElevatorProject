@@ -39,10 +39,11 @@ The controller depends only on :class:`ElevatorEquipment` and
 
 from __future__ import annotations
 
+import copy
 from typing import Dict, List, Optional, Union
 from pathlib import Path
 
-from .access import AccessControl, ReloadResult
+from .access import AccessControl, ReloadResult, normalise_id
 from .cab import Cab
 from .clock import SimulationClock
 from .conditions import (
@@ -85,7 +86,8 @@ class ElevatorController(EquipmentObserver):
         self.clock = clock
         self.equipment = equipment
         self.config = config or Config()
-        self.credential_table = credential_table
+        # Own copy: the sender may reuse its dict (PR #13 review).
+        self.credential_table = copy.deepcopy(credential_table)
 
         #: Turned ON by the staff key (F-SYS-01). The EC starts OFF.
         self.on = False
@@ -320,11 +322,14 @@ class ElevatorController(EquipmentObserver):
                                    at: float = 0.0) -> None:
         """F-ACC-09, DEC-32, question 20e. access.py decides (staff card,
         valid table) and alerts on a refusal; the controller records the
-        outcome and keeps the applied table for the next Turn ON."""
+        outcome and keeps a copy of the applied table for the next Turn ON.
+        Accepted while OFF as well (D-24): N-SEC-01 covers state and mode
+        changes, not data loads, and the staff card still authorizes it."""
         result = self.access.reload_table(table, credential_id)
-        detail = f"credential {credential_id or '-'}"
+        cid = normalise_id(credential_id) if credential_id else ""
+        detail = f"credential {cid or '-'}"
         if result is ReloadResult.APPLIED:
-            self.credential_table = table
+            self.credential_table = copy.deepcopy(table)
             self.log.append("CREDENTIAL_TABLE_RELOADED", detail, source="controller")
         else:
             self.log.append("CREDENTIAL_TABLE_RELOAD_REJECTED",

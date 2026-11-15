@@ -35,7 +35,7 @@ full suite on every push and every PR; `main` has never been red.
 | 13 Nov | #10 | `ec/cab.py`: Pending Queue, travel, stopping, displays (F-CAB) | Nhan |
 | 13 Nov | — | `controller.py`, `eventlog.py`; recall and Turn OFF in `cab.py`; suspend / cancel_all in `dispatcher.py` (in review) | Cao Xuan Cuong |
 | 14 Nov | #11 | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
-| 14 Nov | — | WP-4 follow-up: access control tested end to end through the real cab and controller; reload authorization (D-24) in `access.py`, `controller.py`, `equipment.py`, `simulator.py` (in review) | Minh Hien |
+| 15 Nov | #13 | WP-4 follow-up: access control tested end to end through the real cab and controller; reload authorization (D-24) in `access.py`, `controller.py`, `equipment.py`, `simulator.py`; review fixes | Minh Hien |
 
 ### State at 13 Nov (evening)
 
@@ -198,7 +198,11 @@ same `is_staff()` check as card unlock and staff reset (question 20c):
 `APPLIED`, `NOT_STAFF` or `INVALID_TABLE`. A refusal keeps the current
 table, sends one staff alert and is recorded as
 `CREDENTIAL_TABLE_RELOAD_REJECTED`; an applied reload is recorded with
-the staff credential and is also the table used at the next Turn ON.
+the staff credential (normalised, as in `CARD_CHECK` records), and the
+EC keeps its own copy as the table used at the next Turn ON. A reload is
+accepted while the EC is OFF: N-SEC-01 covers key-operated state and mode
+changes, not data loads, maintenance while OFF is plausible, and the
+staff card still authorizes it (PR #13 review).
 Rejected alternatives: a key switch (the SRS gives the reload no key,
 unlike Turn ON and the modes), or trusting the Building Management
 Office link (DEC-32 explicitly ties reloading to staff authentication).
@@ -228,7 +232,8 @@ priority list (question 41). Nothing writes the cab message display
 directly any more.
 
 **D-23 · The EC starts OFF**
-Nothing is accepted before Turn ON (N-SEC-01). Turn ON validates the
+Nothing is accepted before Turn ON (N-SEC-01), except a staff-authorized
+CREDENTIAL TABLE reload (D-24). Turn ON validates the
 configuration (F-SYS-01: `CONFIGURATION ERROR` on every display), loads
 the CREDENTIAL TABLE, and resumes dispatching unless fire handling is in
 force. Turn OFF never releases a fire recall (F-SYS-06), and a fire

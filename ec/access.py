@@ -315,11 +315,18 @@ class AccessControl:
         stays in use. Running unlocks finish their time; an invalid table is
         rejected and the previous one stays in use (question 14). Every
         refusal sends one staff alert.
+
+        Raises TypeError for a credential that is neither a string nor None,
+        so a caller still using the old ``(table, at)`` form fails loudly
+        instead of being refused as NOT_STAFF (PR #13 review).
         """
-        if not credential_id or not self.is_staff(credential_id):
+        if credential_id is not None and not isinstance(credential_id, str):
+            raise TypeError("credential_id must be a str, got "
+                            f"{type(credential_id).__name__}")
+        cid = normalise_id(credential_id) if credential_id else ""
+        if not cid or not self.is_staff(cid):
             self._alert(f"CREDENTIAL TABLE reload refused: credential "
-                        f"{normalise_id(credential_id or '-')} is not a staff card; "
-                        "current table kept")
+                        f"{cid or '-'} is not a staff card; current table kept")
             return ReloadResult.NOT_STAFF
         try:
             self._table = parse_credential_table(table, self.config)

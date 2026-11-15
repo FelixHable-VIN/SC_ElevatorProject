@@ -441,6 +441,21 @@ class TestFACC09(AccessTestCase):
                           ReloadResult.NOT_STAFF, repr(cid))
         self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED)
 
+    def test_decision_q20e_blank_credential_alert_names_no_id(self):
+        """Review (PR #13): an empty read shows '-', not a blank id."""
+        self.assertIs(self.access.reload_table(self.revoked_table(), "   "),
+                      ReloadResult.NOT_STAFF)
+        self.assertIn("credential - is not a staff card", self.sim.staff_alerts[-1])
+
+    def test_decision_q20e_stale_positional_caller_raises_type_error(self):
+        """Review (PR #13): the old (table, at) form passes a timestamp as the
+        credential; it must fail loudly, not be refused as NOT_STAFF."""
+        alerts = len(self.sim.staff_alerts)
+        with self.assertRaises(TypeError):
+            self.access.reload_table(self.revoked_table(), 12.5)
+        self.assertIs(self.present(RESIDENT_1_12), CheckResult.ACCEPTED)
+        self.assertEqual(len(self.sim.staff_alerts), alerts)
+
     def test_decision_q20e_staff_card_is_matched_like_a_card_read(self):
         """Same normalisation as the reader: case and spaces don't matter."""
         self.assertIs(self.access.reload_table(self.revoked_table(),
@@ -1066,6 +1081,50 @@ class TestIntegrationWithController(IntegrationTestCase):
         self.press(2, 12)
         self.assertIn(12, self.pending(2))
 
+    def turn_off_and_on(self):
+        self.sim.turn_power_key(False)
+        self.clock.advance(60.0)
+        self.sim.turn_power_key(True)
+
+    def last_check(self):
+        return self.card_checks()[-1].detail
+
+    def test_decision_q20e_reload_log_uses_the_normalised_staff_id(self):
+        """Review (PR #13): the record matches the CARD_CHECK form."""
+        self.sim.reload_credential_table(self.revoked_table(),
+                                         f" {STAFF_CARD.lower()} ")
+        (reloaded,) = self.ec.log.find("CREDENTIAL_TABLE_RELOADED")
+        self.assertEqual(reloaded.detail, f"credential {STAFF_CARD}")
+
+    def test_decision_q20e_sender_editing_its_table_after_reload_changes_nothing(self):
+        """Review (PR #13): the EC keeps its own copy of the applied table."""
+        sent = self.revoked_table()
+        self.sim.reload_credential_table(sent, STAFF_CARD)
+        sent["credentials"][0]["floors"].append("15")     # checksum now wrong
+        self.turn_off_and_on()
+        self.assertTrue(self.ec.access.card_service_available)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.last_check(),
+                         f"credential {RESIDENT_1_12}: {CheckResult.REVOKED.value}")
+
+    def test_decision_q20e_turn_on_table_is_the_ecs_own_copy(self):
+        sent = make_table(default_rows())
+        self.build(table=sent)
+        sent["credentials"][0]["floors"].append("15")
+        self.turn_off_and_on()
+        self.assertTrue(self.ec.access.card_service_available)
+
+    def test_decision_q20e_staff_reload_while_off_is_used_at_turn_on(self):
+        """Decision (PR #13 review): a staff reload is accepted while OFF.
+        N-SEC-01 covers state and mode changes, not data loads."""
+        self.sim.turn_power_key(False)
+        self.sim.reload_credential_table(self.revoked_table(), STAFF_CARD)
+        self.assertTrue(self.ec.log.find("CREDENTIAL_TABLE_RELOADED"))
+        self.sim.turn_power_key(True)
+        self.sim.present_card(2, RESIDENT_1_12)
+        self.assertEqual(self.last_check(),
+                         f"credential {RESIDENT_1_12}: {CheckResult.REVOKED.value}")
+
     def test_f_acc_10_card_reader_off_in_service_end_to_end(self):
         self.sim.turn_mode_key(2, OperatingMode.SERVICE)
         self.clock.advance(1.0)
@@ -1073,11 +1132,17 @@ class TestIntegrationWithController(IntegrationTestCase):
         self.assertEqual(self.card_checks(2), [], "no check takes place (q17)")
 
     def test_f_acc_10_access_never_prevents_leaving_the_cab(self):
-        self.build(table=corrupted_table())           # card service down
-        self.sim.press_open_door(1)
-        self.sim.press_open_door(1, False)
+        """Cab 2 stopped at floor 3, a non-public floor: a rejected card and
+        a refused floor come first, and the doors still open on request."""
+        self.sim.present_card(2, UNLISTED_CARD)
+        self.assertEqual(self.message(2), MESSAGE_CARD_NOT_ACCEPTED)
+        self.press(2, 15)
+        self.assertEqual(self.pending(2), set())
+        self.assertFalse(self.ec.access.is_selectable(2, 3))
+        self.sim.press_open_door(2)
+        self.sim.press_open_door(2, False)
         self.clock.advance(4.0)
-        self.assertIs(self.ec.cabs[1].doors.state, DoorState.OPEN)
+        self.assertIs(self.ec.cabs[2].doors.state, DoorState.OPEN)
 
     def test_f_fir_06_recall_reaches_non_public_floor_without_credential(self):
         """Floor 1 is made non-public and the table is corrupt: no card

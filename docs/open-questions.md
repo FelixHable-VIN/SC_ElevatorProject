@@ -393,7 +393,11 @@ or `INVALID_TABLE`. A refused reload keeps the current table and sends
 one staff alert; `controller.py` records every outcome
 (`CREDENTIAL_TABLE_RELOADED` with the staff credential, or
 `CREDENTIAL_TABLE_RELOAD_REJECTED` with the reason), and only an applied
-table is used at the next Turn ON. Because the staff list does not depend
+table is used at the next Turn ON (the controller keeps its own copy). A
+reload is accepted while the EC is OFF: N-SEC-01 covers key-operated
+state and mode changes, not data loads, and the staff card still
+authorizes it. Refusals are not throttled: one alert per refused reload,
+as for failed reloads in item 19, and every refusal is logged. Because the staff list does not depend
 on the table, staff can still reload when the current table is invalid
 (DEC-32). We rejected a key switch (the SRS gives the reload none) and
 trusting the office link itself (DEC-32 ties reloading to staff
