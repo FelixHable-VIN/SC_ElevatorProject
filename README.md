@@ -24,7 +24,7 @@ and nothing can be injected or observed until the harness is in place.
 | `ec/render.py` | Read-only ASCII view of the building, for debugging |
 | `ec/doors.py` | Door state machine, F-DR-01 … F-DR-11 (stage 2) |
 | `ec/dispatcher.py` | Group dispatching, F-DSP-01 … F-DSP-15, 23 … 25 (stage 5, tested against stub cabs) |
-| `ui/` | Trace replay viewer — the GUI of stage 10, see below (not part of the EC) |
+| `ui/` | Live console and trace replay — the GUI of stage 10, see below (not part of the EC) |
 
 ### Two rules that must not be broken
 
@@ -62,27 +62,54 @@ print(render_line(simulator))            # one line, for long runs
 watch(simulator, seconds=20, step=1.0)   # one line per simulated second
 ```
 
-### Replay viewer (the GUI)
+### The GUI: live console and replay
 
-The demo visual is a replay of recorded traces, not a live UI (work-log
-D-8). Three scripted scenarios run against the wired EC modules, the
-recorder captures every command and signal with its simulated time, and
-the result is one self-contained HTML page:
+Two ways to see the EC run, both built on the whole controller
+(`ElevatorController`) driven through the simulator's test-control
+interface, exactly as the tests drive it.
+
+**Live console** — operate the building yourself:
+
+```bash
+python3 -m ui.live          # opens http://127.0.0.1:8765/ ; Windows: py -m ui.live
+```
+
+Click ▲/▼ at any landing; click a cab (or its card) for its panel: floor
+buttons, Open/Close/Alarm (hold them to hold them), Emergency Stop,
+cards, load, doorway, faults and repair, sensor signals, the mode key
+and staff reset. The bar above the building has the system key, the
+fire alarm, power events and a building-wide staff reset, and can
+restart the building empty or from the end of any scenario. Time is
+simulated: pause, +1 s, or run at 0.5–8×. The server listens on
+127.0.0.1 only and accepts a fixed list of inputs. Stop it with Ctrl+C.
+
+**Replay** — twelve scripted scenarios, one or more per use case, with
+captions that cite the requirement IDs. Good for a rehearsed demo; it
+needs no server:
 
 ```bash
 python3 -m ui.build_replay              # all scenarios -> ui/out/replay.html
-python3 -m ui.build_replay journey      # just one: journey, busy, emergency
-open ui/out/replay.html                 # double-click works too; no server
+python3 -m ui.build_replay fire onoff   # just some of them
+open ui/out/replay.html                 # Windows: start ui\out\replay.html
 ```
 
-The page animates the building (cab positions, doors, hall lamps,
-assigned-cab badges, arrival lanterns), shows each cab's display, load,
-queue and messages, and lists the trace beside it. Captions carry the
-requirement IDs. Keys: space play/pause, arrows ±1 s (shift ±5 s),
-`[` `]` previous/next caption, `1`–`3` scenario.
+| Scenario | Covers |
+|---|---|
+| `journey` | UC-01, UC-02, UC-03, UC-15 |
+| `busy` | UC-02, group dispatching |
+| `doors` | UC-05, UC-06 |
+| `access` | UC-15 |
+| `overload` | F-OVL |
+| `emergency` | UC-11 |
+| `alarm` | UC-10, cab faults |
+| `hold` | UC-04, UC-09 |
+| `service` | UC-07, UC-08, UC-09 |
+| `fire` | UC-12, UC-07 |
+| `onoff` | UC-13, UC-14 |
+| `power` | UC-16 — declared gap (D-7): cabs stop, no evacuation |
 
-`ui/demo_system.py` wires the modules the way `ec/safety.py` prescribes,
-as a stand-in until `ec/controller.py` exists. The scenarios are also
+Replay keys: space play/pause, arrows ±1 s (shift ±5 s), `[` `]`
+previous/next caption, `1`–`9` scenario. The scenarios are also
 end-to-end tests (`tests/test_ui.py`).
 
 No third-party dependencies. Python 3.10 or newer.

@@ -35,6 +35,8 @@ full suite on every push and every PR; `main` has never been red.
 | 13 Nov | #10 | `ec/cab.py`: Pending Queue, travel, stopping, displays (F-CAB) | Nhan |
 | 13 Nov | — | `controller.py`, `eventlog.py`; recall and Turn OFF in `cab.py`; suspend / cancel_all in `dispatcher.py` (in review) | Cao Xuan Cuong |
 | 14 Nov | #11 | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
+| 15 Nov | — | Stage 10: live console (`python3 -m ui.live`), one recorded scenario per use case UC-01…UC-16, `ui/` switched to `ElevatorController` (D-24) | Do Dinh Phuc |
+| 15 Nov | — | Dispatcher: cabs returning to service in one building-wide input are compared together (F-DSP-04, question 43); found with the live console | Do Dinh Phuc |
 
 ### State at 13 Nov (evening)
 
@@ -113,6 +115,22 @@ The recorder already captures every command and signal with timestamps.
 A replay viewer reads that trace and animates it; it holds no logic,
 cannot break the build, and cannot fail live during the demo. Live
 interactivity was judged not worth the risk in the remaining time.
+*Superseded in part by D-24 (15 Nov).*
+
+**D-24 · A live console beside the replay**
+*15 Nov.* Once `ElevatorController` landed, a live interface stopped
+being risky: it is the same test-control interface the tests drive,
+behind a small local server (`ui/live.py`, standard library only). Any
+landing button, any cab's floor buttons, cards, load, doorway, Emergency
+Stop, faults, sensor signals, mode keys, the system key, staff reset,
+the fire alarm and power events can be operated at any time. Rule 1
+holds because the browser only *asks* for simulated time to pass and the
+server never reads a clock; rule 2 holds because nothing in `ec/` knows
+the console exists. The replay stays, as the safe demo path: twelve
+recorded scenarios now cover every use case, UC-16 included as a
+declared gap. Event-log records are mirrored into the trace as `EC`
+entries, so the viewer shows decisions taken inside the EC (a cab
+leaving service, a mode change, a recall) and not only the boundary.
 
 ### Filling gaps in the SRS
 
@@ -150,7 +168,7 @@ half-closed door that no requirement reopens. Verified by
 `test_decision_b_new_obstruction_during_nudging_reopens`.
 
 **D-14 · Per-package decisions are recorded with their questions**
-Questions 9–20 (access control), 21–26 (dispatching) and 27–36 (safety)
+Questions 9–20 (access control), 21–26 and 43 (dispatching), 27–36 (safety)
 in `docs/open-questions.md` each carry the decision taken alongside the
 question. They are not repeated here; the report cites that file.
 
@@ -227,9 +245,7 @@ merge. No direct pushes to `main`.
 ### Not yet started
 
 - The SRS review report.
-- Slides. The trace replay exists (`ui/`, D-8); `ui/demo_system.py`
-  still does its own module wiring and can now be switched to
-  `ElevatorController`.
+- Slides. The trace replay and live console exist (`ui/`, D-8, D-24).
 
 ### Overlaps settled
 
@@ -252,6 +268,7 @@ merge. No direct pushes to `main`.
   once `cab.py` and the dispatcher are wired together.
 
 ### Known compromises to declare in the report
+
 
 - Response times are currently measured in simulated time only. Because
   the controller responds within a single simulated instant, every limit

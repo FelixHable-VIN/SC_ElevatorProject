@@ -248,16 +248,22 @@ class ElevatorController(EquipmentObserver):
         self.cabs[cab_id].on_emergency_stop(cab_id, active, at)
 
     def on_power_event(self, event: PowerEvent, at: float = 0.0) -> None:
-        """F-INT-10. Evacuation itself is a declared gap (work log D-7)."""
-        self.monitor.on_power_event(event, at)
-        self.conditions.on_power_event(event, at)
-        for cab in self.cabs.values():
-            cab.on_power_event(event, at)
+        """F-INT-10. Evacuation itself is a declared gap (work log D-7).
+
+        Building-wide: every cab hears it before the dispatcher picks a
+        cab for a waiting request (F-DSP-04, open question 43).
+        """
+        with self.dispatcher.holding_evaluation():
+            self.monitor.on_power_event(event, at)
+            self.conditions.on_power_event(event, at)
+            for cab in self.cabs.values():
+                cab.on_power_event(event, at)
 
     def on_fire_alarm(self, active: bool, at: float = 0.0) -> None:
         """F-INT-09. conditions.py decides; its callbacks below act."""
-        self.conditions.on_fire_alarm(active, at)
-        self._update_card_readers()
+        with self.dispatcher.holding_evaluation():           # question 43
+            self.conditions.on_fire_alarm(active, at)
+            self._update_card_readers()
 
     # ==================================================================
     # passenger inputs
@@ -297,10 +303,11 @@ class ElevatorController(EquipmentObserver):
     # ==================================================================
 
     def on_power_key(self, on: bool, at: float = 0.0) -> None:
-        if on:
-            self.turn_on()
-        else:
-            self.turn_off()
+        with self.dispatcher.holding_evaluation():           # question 43
+            if on:
+                self.turn_on()
+            else:
+                self.turn_off()
 
     def on_mode_key(self, cab_id: int, mode: OperatingMode, at: float = 0.0) -> None:
         """F-EM-06: accepted only when no rank 1 to 4 condition is in force;
@@ -312,9 +319,13 @@ class ElevatorController(EquipmentObserver):
 
     def on_staff_reset(self, cab_id: Optional[int], credential_id: str,
                        at: float = 0.0) -> None:
-        """Cab latches in safety.py first, then the fire override (F-FIR-08)."""
-        self.monitor.on_staff_reset(cab_id, credential_id, at)
-        self.conditions.on_staff_reset(cab_id, credential_id, at)
+        """Cab latches in safety.py first, then the fire override (F-FIR-08).
+
+        A building reset releases every recalled cab at once (question 43).
+        """
+        with self.dispatcher.holding_evaluation():
+            self.monitor.on_staff_reset(cab_id, credential_id, at)
+            self.conditions.on_staff_reset(cab_id, credential_id, at)
 
     def on_credential_table_reload(self, table: dict, at: float = 0.0) -> None:
         """F-ACC-09: authorized reload, applied at once."""

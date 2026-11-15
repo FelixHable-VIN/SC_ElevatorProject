@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Elevator trace replay</title>
+<title>Group Elevator Controller</title>
 <style>
 :root {
   --bg: #f6f5f1; --panel: #ffffff; --panel-2: #f1efe8; --line: #dedbd2; --line-strong: #c7c3b8;
@@ -144,6 +144,36 @@ h1 { font-size: 20px; font-weight: 600; margin: 0; }
 .legend i.g { border-style: dashed; }
 .empty { padding: 40px; text-align: center; color: var(--text-2); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.tabs button small { color: var(--text-3); font-family: var(--mono); font-size: 11px; margin-left: 4px; }
+.statepills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+/* ---- live console ---- */
+body.live .replay-only { display: none !important; }
+body:not(.live) .live-only { display: none !important; }
+.hall button.lamp { border: 0; background: none; padding: 0; min-height: 0; height: calc(var(--row) - 4px); width: 17px; border-radius: 3px; cursor: pointer; font-size: 11px; color: var(--text-3); }
+.hall button.lamp:hover { background: var(--panel-2); color: var(--text); }
+.hall button.lamp.on { color: var(--lamp); }
+body.live .cab { pointer-events: auto; cursor: pointer; }
+.cab.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+body.live .card { cursor: pointer; }
+.card.sel { border-color: var(--accent-line); box-shadow: 0 0 0 1px var(--accent-line); }
+.sysbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 10px; margin-bottom: 12px; }
+.sysbar .grp { display: flex; align-items: center; gap: 6px; }
+.sysbar .lbl, .ctl .lbl { font-size: 12px; color: var(--text-2); }
+.k { min-height: 28px; padding: 2px 8px; border-radius: 6px; }
+.k.on { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+.k.lit { background: color-mix(in srgb, var(--lamp) 22%, var(--panel)); border-color: var(--lamp); }
+.k.cur { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent); }
+.k:disabled { opacity: .45; cursor: default; }
+.ctl { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ctl .top { display: flex; flex-direction: column; gap: 2px; }
+.ctl .top b { font-size: 15px; }
+.ctl .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.keypad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.keypad .k { font-family: var(--mono); padding: 2px 0; }
+.ctl select { min-height: 28px; padding: 2px 6px; max-width: 170px; }
+.ctl .kg { font-family: var(--mono); min-width: 64px; text-align: center; }
+.caption.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.hint { font-size: 12px; color: var(--text-3); }
 </style>
 </head>
 <body>
@@ -153,21 +183,38 @@ h1 { font-size: 20px; font-weight: 600; margin: 0; }
       <h1 id="title">Elevator trace replay</h1>
       <div class="sub" id="summary"></div>
     </div>
-    <div class="sub">Group Elevator Controller · Team 4 · replay of recorded traces</div>
+    <div>
+      <div class="sub" id="tagline" style="text-align:right">Group Elevator Controller · Team 4 · replay of recorded traces</div>
+      <div class="statepills" id="statepills"></div>
+    </div>
   </header>
-  <nav class="tabs" id="tabs" aria-label="Scenarios"></nav>
+  <nav class="tabs replay-only" id="tabs" aria-label="Scenarios"></nav>
+  <section class="panel sysbar live-only" id="sysbar" aria-label="Building and staff controls">
+    <span class="grp"><label class="lbl" for="startFrom">Start from</label>
+      <select id="startFrom"><option value="">Empty building</option></select>
+      <button class="k" id="resetBuilding" title="Start a fresh building">Restart</button></span>
+    <span class="grp"><span class="lbl">System key</span><button class="k" id="powerKey"></button></span>
+    <span class="grp"><span class="lbl">Fire alarm</span><button class="k" id="fireAlarm"></button></span>
+    <span class="grp"><span class="lbl">Power</span>
+      <button class="k" data-act='{"do":"power","event":"MAIN_POWER_LOST"}' title="UC-16 is a declared gap (D-7)">Main lost</button>
+      <button class="k" data-act='{"do":"power","event":"BACKUP_POWER_ON"}'>Backup on</button>
+      <button class="k" data-act='{"do":"power","event":"MAIN_POWER_RESTORED"}'>Restored</button></span>
+    <span class="grp"><button class="k" data-act='{"do":"reset","cab":null}' title="System-level staff reset (fire override); staff card">Staff reset · building</button></span>
+  </section>
   <div class="caption" id="caption" aria-live="polite"><span class="text" id="captionText"></span><span class="refs" id="captionRefs"></span></div>
   <div class="controls">
     <button id="play" aria-label="Play">▶ Play</button>
-    <button id="restart" title="Back to the start (Home)">⏮</button>
-    <button id="prev" title="Previous caption ([)">◀ Step</button>
-    <button id="next" title="Next caption (])">Step ▶</button>
-    <div class="scrub">
+    <button id="restart" class="replay-only" title="Back to the start (Home)">⏮</button>
+    <button id="prev" class="replay-only" title="Previous caption ([)">◀ Step</button>
+    <button id="next" class="replay-only" title="Next caption (])">Step ▶</button>
+    <button id="stepLive" class="live-only" title="Advance simulated time by 1 s">+1 s</button>
+    <span class="hint live-only" style="flex:1 1 200px">Click ▲▼ at any landing. Click a cab for its panel. Hold a button to hold it.</span>
+    <div class="scrub replay-only">
       <div class="ticks" id="ticks"></div>
       <input id="scrub" type="range" min="0" max="100" step="0.05" value="0" aria-label="Simulated time">
     </div>
     <label class="sr" for="speed">Speed</label>
-    <select id="speed" title="Playback speed">
+    <select id="speed" title="Speed of simulated time">
       <option value="0.5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option>
       <option value="4">4×</option><option value="8">8×</option>
     </select>
@@ -185,6 +232,7 @@ h1 { font-size: 20px; font-weight: 600; margin: 0; }
       </div>
     </section>
     <aside class="side">
+      <section class="panel ctl live-only" id="ctl" aria-label="Selected cab"></section>
       <div class="cards" id="cards"></div>
       <div class="panel alerts" id="alerts" hidden></div>
       <section class="panel log" aria-label="Event log">
@@ -197,6 +245,7 @@ h1 { font-size: 20px; font-weight: 600; margin: 0; }
 </div>
 <script>
 const TRACES = /*__TRACES__*/[];
+const LIVE = /*__LIVE__*/false;
 
 const OPEN_TIME = 2.0, CLOSE_TIME = 3.0, NUDGE_TIME = 6.0, FLOOR_TIME = 2.0;
 const $ = (id) => document.getElementById(id);
@@ -216,26 +265,29 @@ function buildModel(tr) {
   const m = { cabs: {}, captions: [], log: [] };
   for (const c of tr.cabs) {
     const f = tr.start_floors[String(c)] ?? 0;
-    m.cabs[c] = { pos: [{ t: 0, p: f }], door: [{ t: 0, v: 0 }], moving: [], dir: 0, legFrom: f, legAt: 0, doorPending: null };
+    m.cabs[c] = { pos: [{ t: 0, p: f }], door: [{ t: 0, v: 0 }], moving: [], dir: 0, legFrom: f, legAt: 0, doorPending: null, slowing: false, arrived: false };
   }
   const posAt = (keys, at) => interp(keys, at, "p");
   for (const e of tr.entries) {
     const a = e.args;
     if (e.dir === "NOTE") { m.captions.push({ t: e.t, text: a[0], refs: a[1] || "" }); continue; }
-    const c = m.cabs[a[0]];
-    switch (e.name) {
+    const c = e.dir === "EC" ? null : m.cabs[a[0]];
+    if (c) switch (e.name) {
       case "on_motion_started":
         c.pos.push({ t: e.t, p: posAt(c.pos, e.t) }); c.dir = a[1] === "UP" ? 1 : -1;
-        c.legFrom = posAt(c.pos, e.t); c.legAt = e.t; c.moving.push([e.t, Infinity]); break;
+        c.legFrom = posAt(c.pos, e.t); c.legAt = e.t; c.moving.push([e.t, Infinity]);
+        c.slowing = false; c.arrived = false; break;
       case "on_floor_reached":
-        c.pos.push({ t: e.t, p: a[1] }); c.legFrom = a[1]; c.legAt = e.t; break;
+        c.pos.push({ t: e.t, p: a[1] }); c.legFrom = a[1]; c.legAt = e.t;
+        if (c.slowing) c.arrived = true; break;
+      case "slow_down": c.slowing = true; break;
       case "on_stopped": {
         let p = a[1];
         if (!a[2] || p === null) {             // stopped between floors: nominal speed
           const run = Math.min(1, (e.t - c.legAt) / FLOOR_TIME);
           p = c.legFrom + c.dir * run;
         }
-        c.pos.push({ t: e.t, p }); c.dir = 0;
+        c.pos.push({ t: e.t, p }); c.dir = 0; c.slowing = false; c.arrived = false;
         const last = c.moving[c.moving.length - 1]; if (last && last[1] === Infinity) last[1] = e.t;
         break;
       }
@@ -248,7 +300,6 @@ function buildModel(tr) {
     const line = describe(e);
     if (line) m.log.push({ t: e.t, dir: e.dir, text: line.text, noisy: !!line.noisy });
   }
-  // Insert the confirmation-less part of pending door moves at nominal speed.
   for (const c of Object.values(m.cabs)) c.door.sort((x, y) => x.t - y.t);
   return m;
 }
@@ -297,12 +348,34 @@ function cleanDoors(m) {
   }
 }
 
+// Where a cab is at ``at``. A replay knows the next Floor Sensor report and
+// interpolates towards it; a live building does not know it yet, so a
+// moving cab is carried forward at nominal speed until the report arrives
+// (never past the floor it is levelling at).
+function cabPos(cm, at) {
+  const p = interp(cm.pos, at, "p");
+  if (!LIVE) return p;
+  const last = cm.pos[cm.pos.length - 1], run = cm.moving[cm.moving.length - 1];
+  if (!run || run[1] !== Infinity || at <= last.t || cm.arrived) return p;
+  return last.p + cm.dir * Math.min(0.9, (at - last.t) / FLOOR_TIME);
+}
+
+// Event-log records (EC entries): what the EC decided inside itself.
+const EC_QUIET = new Set(["CAB_TURNED_ON", "CAB_TURNED_OFF", "TURNED_ON", "TURNED_OFF", "DISPATCH_RESUMED",
+  "DISPATCH_SUSPENDED", "REQUEST_ACCEPTED", "FIRE_RECALL_STARTED", "CAB_FAULT", "FLOOR_STOP_SERVED"]);
 function describe(e) {
   const a = e.args, n = e.name;
   const cab = (x) => `cab ${x}`;
+  if (e.dir === "EC") {
+    const what = n.toLowerCase().replace(/_/g, " ");
+    return { text: a[1] ? `${what} · ${a[1]}` : what, noisy: EC_QUIET.has(n) };
+  }
   switch (n) {
     case "on_elevator_request_button": return a[2] ? { text: `${fl(a[0])} ${a[1]} pressed at the landing` } : { text: `${fl(a[0])} ${a[1]} released`, noisy: true };
     case "on_floor_request_button": return a[2] ? { text: `${cab(a[0])}: floor ${fl(a[1])} button pressed` } : { text: `${cab(a[0])}: floor ${fl(a[1])} released`, noisy: true };
+    case "on_open_door_button": return { text: `${cab(a[0])}: Open Door ${a[1] ? "pressed" : "released"}`, noisy: !a[1] };
+    case "on_close_door_button": return { text: `${cab(a[0])}: Close Door ${a[1] ? "pressed" : "released"}`, noisy: !a[1] };
+    case "on_alarm_button": return { text: `${cab(a[0])}: Alarm ${a[1] ? "pressed" : "released"}` };
     case "on_card_presented": return { text: `${cab(a[0])}: card presented` };
     case "on_load": return { text: `${cab(a[0])}: load ${Math.round(a[1])} kg` };
     case "on_motion_started": return { text: `${cab(a[0])} starts moving ${a[1].toLowerCase()}` };
@@ -313,10 +386,13 @@ function describe(e) {
     case "on_doors_closed_and_locked": return { text: `${cab(a[0])} doors closed and locked` };
     case "on_doorway": return { text: `${cab(a[0])} doorway ${String(a[1]).toLowerCase()}` };
     case "on_emergency_stop": return { text: `${cab(a[0])}: Emergency Stop ${a[1] ? "pulled" : "released"}` };
-    case "on_staff_reset": return { text: a[0] === null ? "staff reset, all cabs" : `staff reset for ${cab(a[0])}` };
+    case "on_staff_reset": return { text: a[0] === null ? "staff reset, building" : `staff reset for ${cab(a[0])}` };
     case "on_fault": return { text: `${cab(a[0])} fault: ${a[1]}` };
+    case "on_signal_validity": return { text: `${cab(a[0])} ${a[1]} signal ${a[2] ? "valid" : "INVALID"}` };
     case "on_mode_key": return { text: `${cab(a[0])} mode key ${a[1]}` };
+    case "on_power_key": return { text: `system key ${a[0] ? "ON" : "OFF"}` };
     case "on_fire_alarm": return { text: `fire alarm ${a[0] ? "active" : "cleared"}` };
+    case "on_power_event": return { text: `power event ${a[0]}` };
     case "move_up": return { text: `move up ${cab(a[0])}` };
     case "move_down": return { text: `move down ${cab(a[0])}` };
     case "slow_down": return { text: `slow down ${cab(a[0])}` };
@@ -333,22 +409,23 @@ function describe(e) {
     case "play_card_tone": return { text: `${cab(a[0])} card ${a[1] ? "accepted" : "refused"} tone` };
     case "set_cab_message": return { text: a[1] ? `${cab(a[0])} message: ${a[1]}` : `${cab(a[0])} message cleared`, noisy: !a[1] };
     case "set_buzzer": return { text: `${cab(a[0])} buzzer ${a[1] ? "on" : "off"}` };
+    case "set_alarm_bell": return { text: `${cab(a[0])} alarm bell ${a[1] ? "ringing" : "off"}` };
     case "send_staff_alert": return { text: `staff alert: ${a[0]}` };
     case "set_cab_position_display": return { text: `${cab(a[0])} display "${a[1]}"`, noisy: true };
-    case "availability": return { text: `${cab(a[0])} ${a[1] ? "in service" : "out of service"}` };
   }
   return { text: `${n}(${a.join(", ")})`, noisy: true };
 }
 
 // ------------------------------------------------------------ state at t
 function stateAt(at) {
-  const s = { hall: {}, assigned: {}, display: {}, message: {}, lamps: {}, lantern: {}, load: {}, avail: {}, estop: {}, chime: {}, alerts: [], caption: null };
+  const s = { hall: {}, assigned: {}, display: {}, message: {}, lamps: {}, lantern: {}, load: {}, avail: {}, mode: {},
+    estop: {}, chime: {}, bell: {}, alerts: [], caption: null, sys: { on: null, fire: false, override: false, power: true } };
   for (const c of trace.cabs) { s.lamps[c] = new Set(); s.load[c] = 0; }
   for (const e of trace.entries) {
     if (e.t > at) break;
     const a = e.args;
     switch (e.name) {
-      case "caption": s.caption = { text: a[0], refs: a[1] }; break;
+      case "caption": s.caption = { t: e.t, text: a[0], refs: a[1] }; break;
       case "set_elevator_request_lamp": s.hall[a[0] + a[1]] = a[2]; break;
       case "set_assigned_cab_indicator": s.assigned[a[0] + a[1]] = a[2]; break;
       case "set_cab_position_display": s.display[a[0]] = a[1]; break;
@@ -356,10 +433,21 @@ function stateAt(at) {
       case "set_floor_button_lamp": a[2] ? s.lamps[a[0]].add(a[1]) : s.lamps[a[0]].delete(a[1]); break;
       case "set_arrival_indicator": if (a[3]) s.lantern[a[1]] = { floor: a[0], dir: a[2] }; else if (s.lantern[a[1]] && s.lantern[a[1]].floor === a[0]) delete s.lantern[a[1]]; break;
       case "on_load": s.load[a[0]] = a[1]; break;
-      case "availability": s.avail[a[0]] = a[1]; break;
       case "on_emergency_stop": s.estop[a[0]] = a[1]; break;
       case "play_arrival_chime": s.chime[a[0]] = e.t; break;
+      case "set_alarm_bell": s.bell[a[0]] = a[1]; break;
       case "send_staff_alert": s.alerts.push({ t: e.t, text: a[0] }); break;
+      // event-log records
+      case "CAB_AVAILABLE": s.avail[a[0]] = true; break;
+      case "CAB_UNAVAILABLE": s.avail[a[0]] = false; break;
+      case "CAB_TURNED_ON": s.mode[a[0]] = "AUTO"; break;
+      case "STAFF_MODE": { const m = /: (AUTO|HOLD|SERVICE) accepted/.exec(a[1] || ""); if (m) s.mode[a[0]] = m[1]; break; }
+      case "SYSTEM_ON": s.sys.on = true; break;
+      case "SYSTEM_OFF": s.sys.on = false; break;
+      case "FIRE_ALARM": s.sys.fire = true; s.sys.override = true; break;
+      case "FIRE_ALARM_CLEARED": s.sys.fire = false; break;
+      case "FIRE_RESET": s.sys.override = false; break;
+      case "POWER": s.sys.power = a[1] === "MAIN_POWER_RESTORED" ? true : a[1] === "MAIN_POWER_LOST" ? false : s.sys.power; break;
     }
   }
   return s;
@@ -370,22 +458,27 @@ function buildStatic() {
   const grid = $("grid");
   grid.style.setProperty("--cabs", trace.cabs.length);
   const floors = trace.floors.slice().reverse();
-  const rowPx = Math.max(16, Math.min(26, Math.floor((window.innerHeight - 270) / floors.length)));
+  const reserve = LIVE ? 330 : 270;
+  const rowPx = Math.max(16, Math.min(26, Math.floor((window.innerHeight - reserve) / floors.length)));
   document.documentElement.style.setProperty("--row", rowPx + "px");
   let html = `<div class="head"><div></div><div style="text-align:left;padding-left:4px">landing</div>`;
   for (const c of trace.cabs) html += `<div class="${c === trace.goods_cab ? "goods" : ""}">${c === trace.goods_cab ? `cab ${c} · goods` : `cab ${c}`}</div>`;
   html += `</div>`;
+  const top = trace.floors.length - 1;
+  const lamp = (i, d, sym) => LIVE
+    ? `<button class="lamp" id="h${d[0].toLowerCase()}${i}" data-hold='{"do":"hall","floor":${i},"dir":"${d}"}' aria-label="Floor ${fl(i)} ${d.toLowerCase()} button" title="${fl(i)} ${d}">${sym}</button>`
+    : `<span class="lamp" id="h${d[0].toLowerCase()}${i}">${sym}</span>`;
   for (const f of floors) {
     const i = f.index;
     html += `<div class="floor${i === 1 ? " lobby" : ""}"><div class="label">${f.label}</div><div class="hall">`;
-    html += i < trace.floors.length - 1 ? `<span class="lamp" id="hu${i}">▲</span>` : `<span class="lamp"></span>`;
-    html += i > 0 ? `<span class="lamp" id="hd${i}">▼</span>` : `<span class="lamp"></span>`;
+    html += i < top ? lamp(i, "UP", "▲") : `<span class="lamp"></span>`;
+    html += i > 0 ? lamp(i, "DOWN", "▼") : `<span class="lamp"></span>`;
     html += `<span id="as${i}"></span></div>`;
     for (const c of trace.cabs) html += `<div class="cell" id="c${c}f${i}"></div>`;
     html += `</div>`;
   }
   html += `<div class="cabs-layer" id="layer">`;
-  for (const c of trace.cabs) html += `<div class="shaft"><div class="cab${c === trace.goods_cab ? " goods" : ""}" id="cab${c}"><div class="door l"></div><div class="door r"></div><span class="num">${c}</span></div></div>`;
+  for (const c of trace.cabs) html += `<div class="shaft"><div class="cab${c === trace.goods_cab ? " goods" : ""}" id="cab${c}" data-cab="${c}"><div class="door l"></div><div class="door r"></div><span class="num">${c}</span></div></div>`;
   html += `</div>`;
   grid.innerHTML = html;
   const layer = $("layer"), head = grid.querySelector(".head");
@@ -394,11 +487,11 @@ function buildStatic() {
   layer.querySelectorAll(".shaft").forEach((s) => { s.style.height = floors.length * rowPx + "px"; });
 
   let cards = "";
-  for (const c of trace.cabs) cards += `<div class="panel card" id="card${c}"></div>`;
+  for (const c of trace.cabs) cards += `<div class="panel card" id="card${c}" data-cab="${c}"></div>`;
   $("cards").innerHTML = cards;
 
   const ticks = $("ticks"); ticks.innerHTML = "";
-  for (const cap of model.captions) {
+  if (!LIVE) for (const cap of model.captions) {
     const sp = document.createElement("span");
     sp.style.left = (100 * cap.t / trace.duration) + "%";
     sp.title = cap.text;
@@ -406,31 +499,30 @@ function buildStatic() {
   }
   $("scrub").max = trace.duration;
   $("title").textContent = trace.title;
-  $("summary").textContent = trace.summary;
+  $("summary").textContent = (trace.covers ? trace.covers + " · " : "") + trace.summary;
   renderLog(true);
 }
 
+const LIVE_LOG_ROWS = 300;
 let lastLogKey = "";
 function renderLog(force) {
   const verbose = $("verbose").checked;
-  const rows = model.log.filter((r) => verbose || !r.noisy);
+  let rows = model.log.filter((r) => verbose || !r.noisy);
+  if (LIVE && rows.length > LIVE_LOG_ROWS) rows = rows.slice(-LIVE_LOG_ROWS);
   let current = -1;
   for (let i = 0; i < rows.length; i++) if (rows[i].t <= t + 1e-9) current = i;
-  const key = verbose + ":" + current;
+  const key = verbose + ":" + current + ":" + rows.length + ":" + (rows.length ? rows[rows.length - 1].t : 0);
   if (!force && key === lastLogKey) return;
   lastLogKey = key;
   const ol = $("log");
-  if (force || ol.childElementCount !== rows.length) {
-    ol.innerHTML = rows.map((r, i) => {
-      const d = r.dir === "IN" ? ["in", "←"] : r.dir === "OUT" ? ["out", "→"] : ["ec", "●"];
-      return `<li data-t="${r.t}" data-i="${i}"><span class="t">${r.t.toFixed(1)}</span><span class="d ${d[0]}">${d[1]}</span><span>${escapeHtml(r.text)}</span></li>`;
-    }).join("");
-  }
-  ol.querySelectorAll("li.now").forEach((li) => li.classList.remove("now"));
-  ol.querySelectorAll("li").forEach((li, i) => { li.style.opacity = i > current ? "0.38" : "1"; });
+  ol.innerHTML = rows.map((r, i) => {
+    const d = r.dir === "IN" ? ["in", "←"] : r.dir === "OUT" ? ["out", "→"] : ["ec", "●"];
+    return `<li data-t="${r.t}" data-i="${i}"${i > current ? ' style="opacity:.38"' : ""}><span class="t">${r.t.toFixed(1)}</span><span class="d ${d[0]}">${d[1]}</span><span>${escapeHtml(r.text)}</span></li>`;
+  }).join("");
   if (current >= 0) {
     const li = ol.children[current];
     li.classList.add("now");
+    if (LIVE) { ol.scrollTop = ol.scrollHeight; return; }
     const top = li.offsetTop - ol.offsetTop, h = ol.clientHeight;
     if (top < ol.scrollTop || top > ol.scrollTop + h - 24) ol.scrollTop = Math.max(0, top - h / 2);
   }
@@ -442,6 +534,7 @@ function render() {
   const s = stateAt(t);
   const rowPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
   const top = trace.floors.length - 1;
+  const st = LIVE && live.status ? live.status : null;
 
   for (const f of trace.floors) {
     const i = f.index;
@@ -462,42 +555,81 @@ function render() {
   const cards = [];
   for (const c of trace.cabs) {
     const cm = model.cabs[c];
-    const p = interp(cm.pos, t, "p");
+    const p = cabPos(cm, t);
     const open = Math.max(0, Math.min(1, doorAt(cm, t)));
     const el = $("cab" + c);
     el.style.top = ((top - p) * rowPx + 1) + "px";
     const moving = cm.moving.some(([a, b]) => t >= a && t < b);
-    const known = c in s.avail;
-    const out = known && !s.avail[c];
+    const cs = st ? st.cabs[c] : null;
+    const known = cs ? true : c in s.avail;
+    const out = cs ? !cs.available : known && !s.avail[c];
+    const mode = cs ? cs.mode : s.mode[c];
     el.classList.toggle("moving", moving);
     el.classList.toggle("out", out);
     el.classList.toggle("unknown", !known);
     el.classList.toggle("chime", s.chime[c] !== undefined && t - s.chime[c] < 1.2);
+    el.classList.toggle("sel", LIVE && live.sel === c);
     el.querySelector(".l").style.width = (50 * (1 - open)) + "%";
     el.querySelector(".r").style.width = (50 * (1 - open)) + "%";
 
     const doorWord = open > 0.98 ? "open" : open < 0.02 ? "closed" : "moving";
     const status = !known ? `<span class="pill">no report</span>` : out ? `<span class="pill bad">out of service</span>` : `<span class="pill ok">in service</span>`;
+    const modePill = mode && mode !== "AUTO" ? ` <span class="pill">${mode}</span>` : "";
     const queue = [...s.lamps[c]].sort((x, y) => x - y).map(fl).join(" ") || "—";
     const msg = s.message[c] ? `<div class="msg${out ? " bad" : ""}">${escapeHtml(s.message[c])}</div>` : "";
-    const est = s.estop[c] ? ` · <span style="color:var(--bad)">E-stop</span>` : "";
-    cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}</span>${status}</div>
+    const extra = [];
+    if (s.estop[c]) extra.push(`<span style="color:var(--bad)">E-stop</span>`);
+    if (s.bell[c]) extra.push(`<span style="color:var(--bad)">bell</span>`);
+    if (cs && cs.fault) extra.push(`<span style="color:var(--bad)">${cs.fault.toLowerCase().replace(/_/g, " ")}</span>`);
+    if (cs && cs.doorway === "OBSTRUCTED") extra.push(`<span style="color:var(--warn)">doorway blocked</span>`);
+    if (cs && cs.invalid.length) extra.push(`<span style="color:var(--bad)">${cs.invalid.join(", ").toLowerCase()} invalid</span>`);
+    cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
       <div class="disp">${escapeHtml(s.display[c] || "—")}</div>
-      <div class="meta">doors ${doorWord} · ${Math.round(s.load[c])} kg${est}</div>
+      <div class="meta">doors ${doorWord} · ${Math.round(cs ? cs.load : s.load[c])} kg${extra.length ? " · " + extra.join(" · ") : ""}</div>
       <div class="queue">queue: ${queue}</div>${msg}`]);
   }
-  for (const [c, html] of cards) { const card = $("card" + c); if (card._html !== html) { card.innerHTML = html; card._html = html; } }
+  for (const [c, html] of cards) {
+    const card = $("card" + c);
+    if (card._html !== html) { card.innerHTML = html; card._html = html; }
+    card.classList.toggle("sel", LIVE && live.sel === c);
+  }
 
-  const cap = s.caption;
-  $("captionText").textContent = cap ? cap.text : "Press play, or step through the captions.";
-  $("captionRefs").textContent = cap && cap.refs ? cap.refs : "";
+  const sys = st ? { on: st.on, fire: st.fire_alarm, override: st.fire_override, power: st.main_power } : s.sys;
+  const pills = [];
+  if (sys.on !== null) pills.push(sys.on ? `<span class="pill ok">system ON</span>` : `<span class="pill bad">system OFF</span>`);
+  if (sys.fire) pills.push(`<span class="pill bad">FIRE ALARM</span>`);
+  else if (sys.override) pills.push(`<span class="pill bad">fire override · staff reset needed</span>`);
+  if (!sys.power) pills.push(`<span class="pill bad">main power lost</span>`);
+  const pillHtml = pills.join(" ");
+  if ($("statepills").innerHTML !== pillHtml) $("statepills").innerHTML = pillHtml;
+
+  renderCaption(s);
   const alerts = $("alerts");
   alerts.hidden = !s.alerts.length;
-  alerts.innerHTML = s.alerts.map((a) => `<div>${a.t.toFixed(1)} s · ${escapeHtml(a.text)}</div>`).join("");
+  const recent = LIVE ? s.alerts.slice(-6) : s.alerts;
+  alerts.innerHTML = recent.map((a) => `<div>${a.t.toFixed(1)} s · ${escapeHtml(a.text)}</div>`).join("");
 
   $("scrub").value = t;
-  $("time").textContent = `${t.toFixed(1)} / ${trace.duration.toFixed(1)} s`;
+  $("time").textContent = LIVE ? `${t.toFixed(1)} s` : `${t.toFixed(1)} / ${trace.duration.toFixed(1)} s`;
+  if (LIVE) renderControls(s);
   renderLog(false);
+}
+
+function renderCaption(s) {
+  const box = $("caption");
+  if (LIVE && live.flash && performance.now() < live.flash.until) {
+    box.classList.add("warn");
+    $("captionText").textContent = live.flash.text; $("captionRefs").textContent = "";
+    return;
+  }
+  box.classList.remove("warn");
+  let cap = s.caption;
+  if (LIVE && cap && t - cap.t > 12) cap = null;
+  const idle = LIVE
+    ? `Live, ${playing ? `running at ${speed}×` : "paused: inputs wait until you press play or +1 s"}. Simulated time only; the EC cannot tell this page from the tests.`
+    : "Press play, or step through the captions.";
+  $("captionText").textContent = cap ? cap.text : idle;
+  $("captionRefs").textContent = cap && cap.refs ? cap.refs : "";
 }
 
 function doorAt(cm, at) { return interp(cm.door, at, "v"); }
@@ -507,6 +639,7 @@ function setPlaying(on) {
   playing = on;
   $("play").textContent = on ? "❚❚ Pause" : "▶ Play";
   $("play").setAttribute("aria-label", on ? "Pause" : "Play");
+  if (LIVE) { live.last = performance.now(); render(); return; }
   if (on) { if (t >= trace.duration) t = 0; lastFrame = performance.now(); requestAnimationFrame(frame); }
 }
 
@@ -537,12 +670,208 @@ function choose(index) {
   buildStatic(); render();
 }
 
+// ========================================================== live console
+// The page paces simulated time: every tick it asks the server to advance
+// the clock by (real time elapsed × speed) and to apply the inputs queued
+// since the last tick, in order. Paused, time stands still and inputs are
+// applied at once with no time passing.
+const MAX_STEP = 5.0, TICK_MS = 50;
+const FAULTS = [["EQUIPMENT_FAULT", "equipment fault"], ["DOOR_FAULT", "door fault"], ["STOPPING_FAULT", "stopping fault"], ["OVERRUN", "overrun"]];
+const SIGNALS = [["FLOOR_POSITION", "floor position"], ["STOPPED_STATUS", "stopped status"], ["DOOR_LOCK", "door lock"], ["LOAD", "load"], ["DOORWAY", "doorway sensor"]];
+const live = { session: null, next: 0, status: null, queue: [], busy: false, last: 0, sel: 1, cards: [], scenarios: [], flash: null, failures: 0, built: null };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+function flash(text) { live.flash = { text, until: performance.now() + 4000 }; }
+
+function loadFull(j) {
+  live.session = j.session; live.next = j.next; live.status = j.status;
+  if (j.cards) live.cards = j.cards;
+  if (j.scenarios && !live.scenarios.length) {
+    live.scenarios = j.scenarios;
+    $("startFrom").innerHTML = `<option value="">Empty building</option>` +
+      j.scenarios.map((x) => `<option value="${x.key}">after: ${escapeHtml(x.title)} (${escapeHtml(x.covers)})</option>`).join("");
+  }
+  trace = j.trace; t = trace.duration;
+  model = buildModel(trace); cleanDoors(model);
+  live.built = null;
+  buildStatic(); render();
+}
+
+function send(action) {
+  live.queue.push(action);
+  if (!playing) pump(0);
+}
+
+async function pump(dt) {
+  if (live.busy) return;
+  live.busy = true;
+  const actions = live.queue.splice(0);
+  try {
+    const j = await api("/api/step", { session: live.session, since: live.next, dt, actions });
+    if (j.stale) { loadFull(j); flash("The building was restarted from another tab."); }
+    else {
+      if (j.entries.length) { trace.entries.push(...j.entries); model = buildModel(trace); cleanDoors(model); }
+      live.next = j.next; live.status = j.status;
+      t = trace.duration = j.now;
+      if (j.errors && j.errors.length) flash(j.errors.join("; "));
+      render();
+    }
+    live.failures = 0;
+  } catch (err) {
+    live.failures++;
+    if (live.failures === 1 || live.failures % 40 === 0) flash(`No answer from the live server (${err.message}). Is "python3 -m ui.live" still running?`);
+    render();
+  } finally { live.busy = false; }
+}
+
+function tick() {
+  const now = performance.now();
+  if (live.busy) return;
+  if (!playing) { live.last = now; if (live.queue.length) pump(0); return; }
+  const dt = Math.min(MAX_STEP, (now - live.last) / 1000 * speed);
+  live.last = now;
+  pump(Math.round(dt * 1000) / 1000);
+}
+
+function selectCab(c) { live.sel = c; live.built = null; render(); }
+
+function keypadOrder() {
+  const floors = trace.floors.map((f) => f.index), rows = [];
+  for (let i = 0; i < floors.length; i += 5) rows.push(floors.slice(i, i + 5));
+  return rows.reverse().flat();
+}
+
+function buildControls() {
+  const c = live.sel;
+  const cardOpts = live.cards.map((k) => `<option value="${k.id}">${escapeHtml(k.label)}</option>`).join("");
+  $("ctl").innerHTML = `
+    <div class="top"><b id="ctlTitle">cab ${c}</b><span id="ctlState" class="hint"></span></div>
+    <div><div class="lbl" style="margin-bottom:4px">Floor buttons · hold one that is lit to cancel it</div>
+      <div class="keypad">${keypadOrder().map((f) => `<button class="k" id="kp${f}" data-hold='{"do":"floor","cab":${c},"floor":${f}}'>${fl(f)}</button>`).join("")}</div></div>
+    <div class="row">
+      <button class="k" data-hold='{"do":"open","cab":${c}}' title="Held: doors stay open (F-DR-03)">◀▶ Open</button>
+      <button class="k" data-hold='{"do":"close","cab":${c}}' title="F-DR-05">▶◀ Close</button>
+      <button class="k" data-hold='{"do":"alarm","cab":${c}}' title="Held: the bell rings (F-CAB-27)">🔔 Alarm</button>
+      <button class="k" id="tgEstop" title="Latching Emergency Stop (F-FLT-01)"></button>
+    </div>
+    <div class="row"><span class="lbl">Card</span>
+      <select id="cardSel" aria-label="Card to present">${cardOpts}</select>
+      <button class="k" id="cardGo">Present</button></div>
+    <div class="row"><span class="lbl">Load</span>
+      <button class="k" data-load="-75" title="One person steps out">−75</button>
+      <span class="kg" id="kg"></span>
+      <button class="k" data-load="75" title="One person steps in">+75</button>
+      <button class="k" data-load="1100" title="Above MAXIMUM WEIGHT (F-OVL-01)">1,100</button>
+      <button class="k" data-load="0">empty</button></div>
+    <div class="row"><span class="lbl">Doorway</span><button class="k" id="tgDoorway" title="Door Way Sensor (F-DR-06, F-DR-07)"></button></div>
+    <div class="row"><span class="lbl">Mode key</span>
+      ${["AUTO", "HOLD", "SERVICE"].map((m) => `<button class="k" id="md${m}" data-act='{"do":"mode","cab":${c},"mode":"${m}"}'>${m}</button>`).join("")}
+      <button class="k" data-act='{"do":"reset","cab":${c}}' title="Authorized staff reset at this cab (F-FLT-08)">Staff reset</button></div>
+    <div class="row"><span class="lbl">Fault</span>
+      <select id="faultSel" aria-label="Fault to inject">${FAULTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <button class="k" id="faultGo">Inject</button>
+      <button class="k" data-act='{"do":"repair","cab":${c}}' title="Repairs the equipment; the latch stays until a staff reset (F-FLT-06)">Repair</button></div>
+    <div class="row"><span class="lbl">Sensor</span>
+      <select id="sigSel" aria-label="Signal">${SIGNALS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <button class="k" id="sigGo"></button></div>`;
+  live.built = c;
+}
+
+function renderControls(s) {
+  const c = live.sel, cs = live.status && live.status.cabs[c];
+  if (!cs) return;
+  if (live.built !== c) buildControls();
+  $("ctlTitle").textContent = `cab ${c}${c === trace.goods_cab ? " · goods" : ""}`;
+  $("ctlState").textContent = `${cs.mode} · ${cs.available ? "in service" : "out of service"} · floor ${cs.floor === null ? "?" : fl(cs.floor)} · ${cs.motion.toLowerCase()} · doors ${cs.door.toLowerCase()}`;
+  for (const f of trace.floors) { const b = $("kp" + f.index); if (b) b.classList.toggle("lit", s.lamps[c].has(f.index)); }
+  $("kg").textContent = `${Math.round(cs.load)} kg`;
+  const tg = (id, on, onText, offText) => { const b = $(id); b.classList.toggle("on", on); b.textContent = on ? onText : offText; };
+  tg("tgEstop", cs.estop, "E-stop pulled · release", "Emergency Stop");
+  tg("tgDoorway", cs.doorway === "OBSTRUCTED", "blocked · clear it", "block it");
+  for (const m of ["AUTO", "HOLD", "SERVICE"]) $("md" + m).classList.toggle("cur", cs.mode === m);
+  const sig = $("sigSel").value;
+  $("sigGo").textContent = cs.invalid.includes(sig) ? "make valid" : "make invalid";
+  $("sigGo").classList.toggle("on", cs.invalid.includes(sig));
+  const st = live.status;
+  tg("powerKey", !st.on, "OFF · turn ON", "ON · turn OFF");
+  tg("fireAlarm", st.fire_alarm, "ACTIVE · clear", "raise alarm");
+}
+
+function holdButtons(root) {
+  // A held button sends "pressed" on pointer down and "released" on up, so
+  // holding it for longer holds it for longer in simulated time too.
+  root.addEventListener("pointerdown", (ev) => {
+    const b = ev.target.closest("[data-hold]"); if (!b || ev.button !== 0) return;
+    ev.preventDefault();
+    const act = JSON.parse(b.dataset.hold);
+    b.setPointerCapture(ev.pointerId);
+    b._held = act; send({ ...act, pressed: true });
+  });
+  const up = (ev) => { const b = ev.target.closest("[data-hold]"); if (b && b._held) { send({ ...b._held, pressed: false }); b._held = null; } };
+  root.addEventListener("pointerup", up);
+  root.addEventListener("pointercancel", up);
+  root.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-hold]");
+    if (b && ev.detail === 0) { const act = JSON.parse(b.dataset.hold); send({ ...act, pressed: true }); send({ ...act, pressed: false }); }
+    const a = ev.target.closest("[data-act]");
+    if (a) send(JSON.parse(a.dataset.act));
+    const sel = ev.target.closest("[data-cab]");
+    if (sel && !b) selectCab(+sel.dataset.cab);
+  });
+}
+
+function initLive() {
+  document.body.classList.add("live");
+  $("tagline").textContent = "Group Elevator Controller · Team 4 · live console";
+  holdButtons(document.body);
+  $("ctl").addEventListener("click", (ev) => {
+    const c = live.sel, cs = live.status && live.status.cabs[c], id = ev.target.id;
+    const load = ev.target.closest("[data-load]");
+    if (load && cs) { const v = +load.dataset.load; send({ do: "load", cab: c, kg: Math.abs(v) >= 100 || v === 0 ? v : Math.max(0, cs.load + v) }); }
+    if (id === "tgEstop" && cs) send({ do: "estop", cab: c, active: !cs.estop });
+    if (id === "tgDoorway" && cs) send({ do: "doorway", cab: c, obstructed: cs.doorway !== "OBSTRUCTED" });
+    if (id === "cardGo") send({ do: "card", cab: c, card: $("cardSel").value });
+    if (id === "faultGo") send({ do: "fault", cab: c, kind: $("faultSel").value });
+    if (id === "sigGo" && cs) { const sig = $("sigSel").value; send({ do: "signal", cab: c, signal: sig, valid: cs.invalid.includes(sig) }); }
+  });
+  $("ctl").addEventListener("change", (ev) => { if (ev.target.id === "sigSel") render(); });
+  $("powerKey").addEventListener("click", () => send({ do: "power_key", on: !live.status.on }));
+  $("fireAlarm").addEventListener("click", () => send({ do: "fire", active: !live.status.fire_alarm }));
+  $("resetBuilding").addEventListener("click", async () => {
+    try { loadFull(await api("/api/reset", { scenario: $("startFrom").value || null })); }
+    catch (err) { flash(err.message); render(); }
+  });
+  $("stepLive").addEventListener("click", () => { if (!live.busy) pump(1.0); });
+  $("play").addEventListener("click", () => setPlaying(!playing));
+  $("speed").addEventListener("change", (ev) => { speed = parseFloat(ev.target.value); store.set("live.speed", ev.target.value); render(); });
+  $("verbose").addEventListener("change", () => renderLog(true));
+  document.addEventListener("keydown", (ev) => {
+    if (["SELECT", "INPUT", "BUTTON"].includes(ev.target.tagName)) return;
+    if (ev.key === " ") { ev.preventDefault(); setPlaying(!playing); }
+    else if (/^[1-5]$/.test(ev.key)) selectCab(+ev.key);
+  });
+  window.addEventListener("resize", () => { if (trace) { buildStatic(); render(); } });
+  const saved = store.get("live.speed");
+  if (saved && [...$("speed").options].some((o) => o.value === saved)) { $("speed").value = saved; speed = parseFloat(saved); }
+  else { $("speed").value = "1"; speed = 1; }
+  api("/api/state").then((j) => { loadFull(j); setPlaying(true); setInterval(tick, TICK_MS); })
+    .catch((err) => { document.querySelector(".main").innerHTML = `<div class="panel empty">Cannot reach the live server: ${escapeHtml(err.message)}.<br>Start it with <code>python3 -m ui.live</code> and open the address it prints.</div>`; });
+}
+
+// ================================================================ start
 function init() {
+  if (LIVE) { initLive(); return; }
   if (!TRACES.length) {
     document.querySelector(".main").innerHTML = `<div class="panel empty">No traces embedded. Build this page with <code>python3 -m ui.build_replay</code>.</div>`;
     return;
   }
-  $("tabs").innerHTML = TRACES.map((tr, i) => `<button aria-pressed="false" data-i="${i}">${i + 1} · ${escapeHtml(tr.title)}</button>`).join("");
+  $("tabs").innerHTML = TRACES.map((tr, i) => `<button aria-pressed="false" data-i="${i}" title="${escapeHtml(tr.summary)}">${i + 1} · ${escapeHtml(tr.title)}<small>${escapeHtml(tr.covers || "")}</small></button>`).join("");
   $("tabs").addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (b) choose(+b.dataset.i); });
   $("play").addEventListener("click", () => setPlaying(!playing));
   $("restart").addEventListener("click", () => seek(0));

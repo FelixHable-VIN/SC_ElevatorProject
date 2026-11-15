@@ -10,17 +10,28 @@ change to ``cab.py``, ``dispatcher.py``, ``safety.py`` or ``access.py``
 breaks the passenger journey, these tests fail before the demo does.
 """
 
+import http.client
 import json
 import pathlib
 import re
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 
-from ec.signals import Direction, DoorState
-from ui.build_replay import PLACEHOLDER, TEMPLATE, build, render
+from ec.signals import Direction, DoorState, OperatingMode
+from ui.build_replay import LIVE_PLACEHOLDER, PLACEHOLDER, TEMPLATE, build, render, render_page
+from ui.live import ACTIONS, MAX_STEP, Console, InputError, make_handler
 from ui.scenarios import BY_KEY, SCENARIOS
 from ui.trace_export import DROPPED, export, to_json
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def availability(system, cab_id):
+    """The safety monitor's in/out-of-service verdicts for one cab, in order."""
+    return [e.name for e in system.recorder.entries
+            if e.direction == "EC" and e.name in ("CAB_AVAILABLE", "CAB_UNAVAILABLE")
+            and e.args[0] == cab_id]
 
 
 class ScenarioOutcomeTest(unittest.TestCase):
@@ -54,11 +65,113 @@ class ScenarioOutcomeTest(unittest.TestCase):
                      if e.name == "set_assigned_cab_indicator" and e.args[0] == 14
                      and e.args[2] is not None]
         self.assertEqual(indicator, [3, 4])            # F-DSP-14
-        availability = [e.args for e in system.recorder.entries
-                        if e.direction == "EC" and e.args[0] == 3]
-        self.assertEqual(availability, [(3, True), (3, False), (3, True)])
+        self.assertEqual(availability(system, 3),
+                         ["CAB_AVAILABLE", "CAB_UNAVAILABLE", "CAB_AVAILABLE"])
         self.assertTrue(system.cabs[3].view().in_service)
         self.assertEqual(system.cabs[3].floor, 10)
+
+    def test_doors_close_early_reopen_hold_and_nudge(self):
+        system = BY_KEY["doors"].build()
+        cab = 3
+        names = [(e.time, e.name) for e in system.recorder.entries
+                 if e.direction == "OUT" and e.args and e.args[0] == cab
+                 and e.name in ("open_doors", "close_doors", "close_doors_nudging")]
+        sequence = [n for _, n in names]
+        # open at 9, early close, reopen, close after Open Door, open at 1, nudge
+        self.assertEqual(sequence, ["open_doors", "close_doors", "open_doors", "close_doors",
+                                    "open_doors", "close_doors_nudging"])
+        fully_open = next(e.time for e in system.recorder.entries
+                          if e.name == "on_doors_fully_open" and e.args[0] == cab)
+        self.assertAlmostEqual(names[1][0] - fully_open, system.config.DOOR_MINIMUM_OPEN_TIME,
+                               places=1)                                     # F-DR-05
+        self.assertIn("DOOR_OBSTRUCTION", system.log_kinds(cab))            # F-DR-07
+        self.assertNotIn("DOOR_FAULT", system.log_kinds(cab))
+        self.assertIs(system.door(cab), DoorState.CLOSED)
+
+    def test_access_unlocks_only_the_card_floors_for_a_while(self):
+        system = BY_KEY["access"].build()
+        registered = [e.args[1] for e in system.recorder.entries
+                      if e.name == "FLOOR_STOP_REGISTERED"]
+        self.assertEqual(registered, ["cab 1: floor 12", "cab 1: floor B1"])
+        checks = [e.args[1] for e in system.recorder.entries if e.name == "CARD_CHECK"]
+        self.assertEqual(len(checks), 2)
+        self.assertIn("UNKNOWN", checks[0])
+        self.assertIn("ACCEPTED", checks[1])
+        self.assertIn("NUISANCE_CALLS_CANCELLED", system.log_kinds(1))   # F-CAB-09
+
+    def test_overload_holds_the_doors_until_it_clears(self):
+        system = BY_KEY["overload"].build()
+        kinds = system.log_kinds(2)
+        self.assertLess(kinds.index("OVERLOAD"), kinds.index("OVERLOAD_CLEARED"))
+        cleared = system.ec.log.find("OVERLOAD_CLEARED", 2)[0].time
+        overloaded = system.ec.log.find("OVERLOAD", 2)[0].time
+        moves = [e.time for e in system.recorder.entries
+                 if e.name in ("close_doors", "move_down", "move_up") and e.args[0] == 2]
+        self.assertFalse([t for t in moves if overloaded <= t < cleared])  # F-OVL-02
+        self.assertEqual(system.cabs[2].floor, 1)
+
+    def test_fault_alarm_and_reset(self):
+        system = BY_KEY["alarm"].build()
+        bell = [e.args for e in system.recorder.entries if e.name == "set_alarm_bell"]
+        self.assertEqual(bell, [(4, True), (4, False)])                   # F-CAB-27
+        self.assertTrue(any("PRESS ALARM" in e.args[1] for e in system.recorder.entries
+                            if e.name == "set_cab_message"))              # F-ALM-03
+        self.assertEqual(availability(system, 4)[-2:], ["CAB_UNAVAILABLE", "CAB_AVAILABLE"])
+        self.assertEqual(system.cabs[4].floor, 1)
+
+    def test_hold_takes_no_calls_and_returns_to_auto(self):
+        system = BY_KEY["hold"].build()
+        modes = [e.args[1] for e in system.recorder.entries if e.name == "STAFF_MODE"]
+        self.assertEqual(modes, ["cab 2: HOLD accepted", "cab 2: AUTO accepted"])
+        self.assertEqual(system.ec.log.find("REQUEST_ASSIGNED")[0].detail, "UP at 6 to cab 1")
+        self.assertEqual(system.ec.log.find("REQUEST_ASSIGNED")[-1].detail, "UP at 2 to cab 2")
+        self.assertIs(system.cabs[2].mode, OperatingMode.AUTO)
+
+    def test_service_reassigns_and_recalls_to_next_floor(self):
+        system = BY_KEY["service"].build()
+        self.assertIn("REQUEST_REASSIGNMENT", system.log_kinds())
+        self.assertEqual(system.ec.log.find("REQUEST_SERVED")[0].detail[:20], "UP at 16 served by c")
+        self.assertNotIn("cab 3", system.ec.log.find("REQUEST_SERVED")[0].detail)
+        self.assertEqual(system.cabs[3].floor, 12)
+        self.assertIs(system.cabs[3].mode, OperatingMode.AUTO)
+
+    def test_fire_recalls_healthy_cabs_and_blocks_the_faulted_one(self):
+        system = BY_KEY["fire"].build()
+        arrived = {r.cab_id for r in system.ec.log.find("FIRE_RECALL_ARRIVED")}
+        self.assertEqual(arrived, {1, 2, 3, 5})                            # F-FIR-03
+        self.assertEqual([r.cab_id for r in system.ec.log.find("FIRE_RECALL_BLOCKED")], [4])
+        self.assertIn("REQUEST_REJECTED", system.log_kinds())             # F-FIR-01
+        self.assertIn("FIRE_RESET", system.log_kinds())                   # F-FIR-08
+        self.assertEqual(system.ec.log.find("REQUEST_ASSIGNED")[-1].detail, "DOWN at 18 to cab 4")
+
+    def test_turn_off_parks_and_turn_on_restores_nothing(self):
+        system = BY_KEY["onoff"].build()
+        kinds = system.log_kinds()
+        self.assertEqual(kinds.count("SYSTEM_ON"), 2)
+        self.assertEqual(kinds.count("SYSTEM_OFF"), 1)
+        self.assertIn("REQUEST_REJECTED", kinds)                          # while OFF
+        self.assertIn("FLOOR_STOP_REJECTED", kinds)                       # F-SYS-04
+        self.assertEqual(system.cabs[3].floor, 16)                        # parked at its stop
+        self.assertEqual(system.dispatcher.active_requests(), [])         # F-SYS-07
+
+    def test_power_loss_holds_cabs_and_is_declared_a_gap(self):
+        system = BY_KEY["power"].build()
+        self.assertEqual({r.detail for r in system.ec.log.find("POWER")},
+                         {"MAIN_POWER_LOST", "BACKUP_POWER_ON", "MAIN_POWER_RESTORED"})
+        self.assertIn("SERVICE_UNAVAILABLE", system.log_kinds())
+        # question 43: on restore the waiting call goes to cab 3 at 15, the
+        # nearest, not to cab 1, the first cab told that power is back
+        self.assertEqual(system.ec.log.find("REQUEST_ASSIGNED")[-1].detail, "UP at 16 to cab 3")
+        captions = " ".join(e.args[0] + e.args[1] for e in system.recorder.entries
+                            if e.direction == "NOTE")
+        self.assertIn("declared gap", captions)
+        self.assertEqual(system.dispatcher.active_requests(), [])
+
+    def test_every_use_case_has_a_scenario(self):
+        """UC-01 to UC-16 each appear in some scenario's coverage line."""
+        covered = " ".join(s.covers for s in SCENARIOS)
+        missing = [f"UC-{n:02d}" for n in range(1, 17) if f"UC-{n:02d}" not in covered]
+        self.assertEqual(missing, [])
 
 
 class TraceExportTest(unittest.TestCase):
@@ -95,8 +208,10 @@ class TraceExportTest(unittest.TestCase):
 
 class ViewerPageTest(unittest.TestCase):
 
-    def test_template_keeps_its_placeholder(self):
-        self.assertIn(PLACEHOLDER, TEMPLATE.read_text(encoding="utf-8"))
+    def test_template_keeps_its_placeholders(self):
+        template = TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn(PLACEHOLDER, template)
+        self.assertIn(LIVE_PLACEHOLDER, template)
 
     def test_rendered_page_embeds_the_traces(self):
         page = render(build(["journey"]))
@@ -113,6 +228,138 @@ class ViewerPageTest(unittest.TestCase):
     def test_page_loads_nothing_from_the_network(self):
         template = TEMPLATE.read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"""(src|href)\s*=\s*["']https?:""", template))
+
+
+class LiveConsoleTest(unittest.TestCase):
+    """``ui.live``: inputs in order, simulated time only, nothing unchecked."""
+
+    def setUp(self):
+        self.console = Console()
+        state = self.console.state()
+        self.session, self.next = state["session"], state["next"]
+
+    def step(self, dt=0.0, *actions):
+        reply = self.console.step({"session": self.session, "since": self.next,
+                                   "dt": dt, "actions": list(actions)})
+        self.next = reply["next"]
+        return reply
+
+    def run_for(self, seconds, dt=0.25):
+        for _ in range(int(seconds / dt)):
+            self.step(dt)
+
+    def test_starts_turned_on_with_every_cab_reporting(self):
+        status = self.console.state()["status"]
+        self.assertTrue(status["on"])
+        self.assertEqual(sorted(status["cabs"]), ["1", "2", "3", "4", "5"])
+
+    def test_a_landing_press_is_dispatched_and_served(self):
+        reply = self.step(0.0, {"do": "hall", "floor": 9, "dir": "UP", "pressed": True},
+                          {"do": "hall", "floor": 9, "dir": "UP", "pressed": False})
+        self.assertEqual(reply["errors"], [])
+        assigned = [e for e in reply["entries"] if e["name"] == "set_assigned_cab_indicator"]
+        self.assertEqual(assigned[0]["args"], [9, "UP", 3])
+        self.run_for(12)
+        self.assertEqual(self.console.session.system.cabs[3].floor, 9)
+
+    def test_time_passes_only_when_the_page_asks(self):
+        before = self.console.session.system.now
+        self.step(0.0)
+        self.assertEqual(self.console.session.system.now, before)
+        self.step(1.5)
+        self.assertAlmostEqual(self.console.session.system.now, before + 1.5)
+
+    def test_entries_arrive_once_and_in_order(self):
+        self.step(0.0, {"do": "hall", "floor": 3, "dir": "UP"})
+        seen = []
+        for _ in range(40):
+            seen += self.step(0.25)["entries"]
+        times = [e["t"] for e in seen]
+        self.assertEqual(times, sorted(times))
+        full = self.console.state()["trace"]["entries"]
+        self.assertEqual(full[-len(seen):], seen)
+
+    def test_unknown_actions_and_bad_arguments_are_refused(self):
+        bad = [
+            {"do": "exec", "code": "1"},
+            {"do": "__init__"},
+            {"do": "hall", "floor": 24, "dir": "UP"},          # no UP button at the top
+            {"do": "hall", "floor": 0, "dir": "DOWN"},         # nor DOWN at B1
+            {"do": "hall", "floor": 99, "dir": "UP"},
+            {"do": "hall", "floor": 3, "dir": "NONE"},
+            {"do": "floor", "cab": 6, "floor": 3},
+            {"do": "floor", "cab": True, "floor": 3},
+            {"do": "load", "cab": 1, "kg": -5},
+            {"do": "card", "cab": 1, "card": "not hex!"},
+            {"do": "fault", "cab": 1, "kind": "PROTOCOL_VIOLATION"},
+            {"do": "mode", "cab": 1, "mode": "TURBO"},
+            {"do": "fire", "active": "yes"},
+            "hall",
+        ]
+        reply = self.step(0.0, *bad)
+        self.assertEqual(len(reply["errors"]), len(bad))
+        self.assertFalse([e for e in reply["entries"] if e["dir"] == "IN"])
+        with self.assertRaises(InputError):
+            self.step(MAX_STEP + 1)
+
+    def test_every_action_is_offered_by_the_page(self):
+        template = TEMPLATE.read_text(encoding="utf-8")
+        for name in ACTIONS:
+            self.assertRegex(template, rf"""["']?do["']?\s*:\s*["']{name}["']""", name)
+
+    def test_a_stale_page_gets_the_whole_building_again(self):
+        self.console.reset({})
+        reply = self.step(0.0)
+        self.assertTrue(reply["stale"])
+        self.assertIn("trace", reply)
+
+    def test_start_from_a_scenario(self):
+        state = self.console.reset({"scenario": "fire"})
+        self.assertIn("Fire evacuation", state["trace"]["title"])
+        self.assertTrue(any(e["dir"] == "NOTE" for e in state["trace"]["entries"]))
+        with self.assertRaises(InputError):
+            self.console.reset({"scenario": "nope"})
+
+    def test_same_inputs_same_building(self):
+        """Rule 1: no real clock, so a live session is reproducible."""
+        def session():
+            console = Console()
+            s = console.state()
+            sid, n = s["session"], s["next"]
+            for i in range(60):
+                actions = [{"do": "hall", "floor": 14, "dir": "DOWN"}] if i == 4 else []
+                if i == 30:
+                    actions = [{"do": "estop", "cab": 4, "active": True}]
+                r = console.step({"session": sid, "since": n, "dt": 0.5, "actions": actions})
+                n = r["next"]
+            return console.state()["trace"]["entries"]
+        self.assertEqual(session(), session())
+
+    def test_the_server_answers_only_this_machine(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.console, "<p>page</p>"))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+
+            def get(host):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request("GET", "/api/state", headers={"Host": host})
+                response = conn.getresponse()
+                response.read()
+                conn.close()
+                return response.status
+            self.assertEqual(get(f"127.0.0.1:{port}"), 200)
+            self.assertEqual(get(f"localhost:{port}"), 200)
+            self.assertEqual(get("attacker.example"), 403)    # DNS rebinding
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_live_page_is_the_viewer_in_live_mode(self):
+        page = render_page([], live=True)
+        self.assertIn("const LIVE = true;", page)
+        self.assertIn("const LIVE = false;", render(build(["journey"])))
 
 
 class ArchitectureTest(unittest.TestCase):
