@@ -683,6 +683,36 @@ class DecisionTest(DispatcherTestCase):
         self.changed(2)
         self.assertEqual(self.assigned(10, UP), 1)
 
+    def test_f_dsp_04_cabs_returning_in_one_input_are_compared_together(self):
+        """Open question 43: one building-wide input (main power restored)
+        reaches the cabs one after another. Assigning on the first cab's
+        report would pick whichever cab heard first, not the nearest."""
+        self.take_out_of_service(1, 2, 3, 4)
+        self.cabs[3].floor = 15
+        self.press(16, UP)
+        self.assertIsNone(self.assigned(16, UP))
+        with self.dispatcher.holding_evaluation():
+            for cab_id in (1, 2, 3, 4):
+                self.cabs[cab_id].in_service = True
+                self.changed(cab_id)
+            self.assertIsNone(self.assigned(16, UP))      # nothing decided yet
+        self.assertEqual(self.assigned(16, UP), 3)        # nearest: 15 -> 16
+        self.assertEqual(self.event_kinds().count("REQUEST_ASSIGNED"), 1)
+
+    def test_decision_q43_holding_still_reassigns_a_lost_cabs_requests(self):
+        """Holding defers only the choice of a new cab; the lost cab gives
+        its requests back at once (F-DSP-14)."""
+        self.take_out_of_service(2, 3, 4)
+        self.press(9, UP)
+        self.assertEqual(self.assigned(9, UP), 1)
+        with self.dispatcher.holding_evaluation():
+            self.cabs[1].in_service = False
+            self.changed(1)
+            self.assertIsNone(self.assigned(9, UP))
+            self.cabs[2].in_service = True
+            self.changed(2)
+        self.assertEqual(self.assigned(9, UP), 2)
+
     def test_decision_q26_service_unavailable_is_reported_once(self):
         self.take_out_of_service(1, 2, 3, 4)
         self.press(7, UP)

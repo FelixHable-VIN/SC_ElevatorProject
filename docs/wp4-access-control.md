@@ -38,7 +38,7 @@ controller.
 | F-ACC-06 | `SimulationClock.now_datetime()` | done, integration-tested |
 | F-ACC-07 | `cab.py` calls `on_doors_closing` when the doors enter Closing (question 15) | done, integration-tested |
 | F-ACC-08 | nothing outside this module | done, integration-tested |
-| F-ACC-09 | `controller.py` routes `on_credential_table_reload(table, credential_id, at)` to `reload_table`, which checks the staff card (question 20e, D-24) | done, integration-tested |
+| F-ACC-09 | `controller.py` routes `on_credential_table_reload(table, credential_id, at)` to `reload_table`, which checks the staff card (question 20e, D-25) | done, integration-tested |
 | F-ACC-10 | `controller.py` switches the readers for OFF, fire recall and SERVICE; `cab.py` forwards cards only in AUTO / HOLD | done, integration-tested |
 | F-ACC-11 | `eventlog.record_access_check` | done, integration-tested |
 | F-ACC-12 | `controller.turn_on` loads the table; `send_staff_alert` | done, integration-tested |
@@ -365,12 +365,12 @@ fails secure. (Open question 10.)
 | 19 | One alert per Turn ON or failed reload; staff list wins; UNAVAILABLE reads are recorded. |
 | 20c | `AccessControl.is_staff()` is the EC's only staff check. |
 | 20d | Staff reads are recorded with result STAFF. |
-| 20e | Only a staff card may reload the table; a refusal keeps the current table, alerts and is recorded (work-log D-24). |
+| 20e | Only a staff card may reload the table; a refusal keeps the current table, alerts and is recorded (work-log D-25). |
 | 18 | Re-pressing a registered floor after the unlock ended is ignored silently (decided in WP-1, `cab.py`). |
 
 **Settled with the other packages** (14 Nov):
 - Item 18 was decided in WP-1 (`cab.py`) and is tested in WP-4.
 - Reload authorization (20e) changed the reload signal in `equipment.py`,
-  `simulator.py` and `controller.py`, agreed with WP-6 (D-24).
+  `simulator.py` and `controller.py`, agreed with WP-6 (D-25).
 - Message precedence (F-CAB-26): `controller.py` points `show_message` at
   the cab's priority list (D-22).

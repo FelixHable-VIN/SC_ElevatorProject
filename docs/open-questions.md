@@ -103,7 +103,7 @@ define — see item 5 of the review report.
 Raised while building `ec/access.py`. Every "Our decision" below is
 implemented and verified by the test named next to it in
 `tests/test_access.py`. Item 18 was decided in WP-1 (`ec/cab.py`). Item 20e
-was decided together with WP-6 (work-log D-24). The full design note is `docs/wp4-access-control.md`.
+was decided together with WP-6 (work-log D-25). The full design note is `docs/wp4-access-control.md`.
 
 ## 9. CREDENTIAL TABLE has no format and no checksum definition
 
@@ -383,7 +383,7 @@ card, key, or by the Building Management Office link itself).
 *Question:* how is a reload authorized, and what does the EC do with an
 unauthorized one?
 
-*Our decision (agreed with WP-6, work-log D-24):* a reload carries the
+*Our decision (agreed with WP-6, work-log D-25):* a reload carries the
 staff card that authorized it:
 `EquipmentObserver.on_credential_table_reload(table, credential_id, at)`.
 `AccessControl.reload_table(table, credential_id)` applies the table only
@@ -758,3 +758,30 @@ office copy keys on the sequence number. Verified by
 `test_n_sec_05_failed_export_alerts_keeps_and_delivers_after_reconnect`,
 `test_n_sec_05_records_are_kept_not_deleted` and
 `test_n_rel_05_records_survive_a_restart_and_pass_the_check`.
+
+## 43. When several cabs return to service at the same instant (F-DSP-04, 3.2.2.2 rule 5)
+
+Rule 5 re-evaluates unassigned requests "whenever a cab becomes
+available" (our question 25 widened that to any state change). The SRS
+does not say what happens when one input returns several cabs at once:
+main power restored, Turn ON, the fire override released, a building
+staff reset. Such an input reaches the cabs one after another. Assigning
+on the first cab's report gives a waiting request to whichever cab
+happens to be told first. That is cab 1, because of the order the cabs
+are listed in, so the choice is not the nearest cab as F-DSP-04 requires.
+Found in the live console: after a power cut, UP at 16 went to cab 1 at
+the lobby, not to cab 3 waiting at 15.
+
+*Our decision:* an input that reaches every cab is delivered to all of
+them before the dispatcher chooses. The controller wraps the power
+event, the fire alarm, the system key and the staff reset in
+`Dispatcher.holding_evaluation()`. Inside it a cab that becomes
+unavailable still gives its requests back at once (F-DSP-14). Only the
+choice of a new cab waits, and it is still made in the same simulated
+instant, so F-DSP-25 timing is unchanged. We rejected deferring every
+re-evaluation to the end of the instant. It would change behaviour for
+single-cab changes too, and 14 existing tests of F-DSP-14 and F-FLT-03
+rightly expect the reassignment within the same call. Verified by
+`test_f_dsp_04_cabs_returning_in_one_input_are_compared_together`,
+`test_decision_q43_holding_still_reassigns_a_lost_cabs_requests` and
+`test_f_dsp_04_power_restored_waiting_request_goes_to_nearest_cab`.
