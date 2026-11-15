@@ -29,11 +29,13 @@ Points where the SRS is silent or ambiguous are items 21 to 26 of
 from __future__ import annotations
 
 import itertools
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import (
     Callable,
     Dict,
     Iterable,
+    Iterator,
     List,
     Mapping,
     Optional,
@@ -224,6 +226,8 @@ class Dispatcher:
         self._seq = itertools.count()
         self._evaluating = False
         self._evaluate_again = False
+        self._held = 0
+        self._held_pending = False
         #: Why ordinary service is paused (fire, Turn OFF), or None.
         self.suspended: Optional[str] = None
 
@@ -387,6 +391,28 @@ class Dispatcher:
     # evaluation — 3.2.2.2 rules 1 to 5
     # ==================================================================
 
+    @contextmanager
+    def holding_evaluation(self) -> Iterator[None]:
+        """Decide on the whole picture after one building-wide input.
+
+        An input that reaches every cab (main power restored, the system
+        key, the fire alarm, a building reset) is delivered to the cabs
+        one after another, and each reports its state change at once.
+        Evaluating on the first report would give a waiting request to
+        whichever cab heard first rather than the nearest (F-DSP-04, open
+        question 43). Inside this block requests are still taken from a
+        lost cab immediately (F-DSP-14); only choosing a new cab waits
+        until the block ends, in the same simulated instant. Nests.
+        """
+        self._held += 1
+        try:
+            yield
+        finally:
+            self._held -= 1
+            if self._held == 0 and self._held_pending:
+                self._held_pending = False
+                self.evaluate()
+
     def evaluate(self) -> None:
         """Try to assign every unassigned request, oldest press first.
 
@@ -395,6 +421,9 @@ class Dispatcher:
         """
         if self.suspended is not None:
             return                                          # F-FIR-01
+        if self._held:
+            self._held_pending = True                       # q43
+            return
         if self._evaluating:
             self._evaluate_again = True
             return

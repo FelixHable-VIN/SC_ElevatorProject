@@ -24,6 +24,7 @@ from ec.signals import (
     FaultKind,
     MotionState,
     OperatingMode,
+    PowerEvent,
     SignalName,
 )
 from ec.simulator import EquipmentSimulator
@@ -401,6 +402,20 @@ class TestOverloadAndAlarm(ControllerTestCase):
         self.assertTrue(self.sim.bells.get(3))
         self.sim.press_alarm(3, False)
         self.assertFalse(self.sim.bells.get(3))
+
+
+class TestBuildingWideInputs(ControllerTestCase):
+    """An input that reaches every cab is dispatched on the whole picture."""
+
+    def test_f_dsp_04_power_restored_waiting_request_goes_to_nearest_cab(self):
+        self.sim.send_power_event(PowerEvent.MAIN_POWER_LOST)
+        self.clock.advance(1.0)
+        self.sim.press_elevator_button(16, UP)            # nobody can take it
+        self.clock.advance(1.0)
+        self.assertIsNone(self.ec.dispatcher.request(16, UP).assigned_cab)
+        self.sim.send_power_event(PowerEvent.MAIN_POWER_RESTORED)
+        # cab 4 waits at 15, one floor away; cab 1 at the lobby heard first
+        self.assertEqual(self.ec.dispatcher.request(16, UP).assigned_cab, 4)
 
 
 class TestArchitecture(unittest.TestCase):

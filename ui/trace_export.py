@@ -2,13 +2,16 @@
 
 The viewer must be able to rebuild the whole picture from the trace
 alone, so the export keeps every entry the picture needs and its
-simulated time. Two kinds of entry are dropped, because the viewer can
+simulated time. Three kinds of entry are dropped, because the viewer can
 derive them and they would multiply the file size:
 
 * ``set_floor_display`` — every position change is repeated once per
   landing (25 calls per cab per floor); ``set_cab_position_display``
   carries the same text once.
 * ``on_status_tick`` — the heartbeat; the recorder skips it already.
+* ``export_event_log`` — the log's periodic export to the building
+  office; the records themselves are already in the trace as ``EC``
+  entries.
 """
 
 from __future__ import annotations
@@ -24,10 +27,10 @@ from .demo_system import DemoSystem
 from .scenarios import Scenario
 
 #: Entries the viewer derives itself (see module docstring).
-DROPPED = {"set_floor_display", "on_status_tick"}
+DROPPED = {"set_floor_display", "on_status_tick", "export_event_log"}
 
 #: Trace format version, bumped when the viewer must change with it.
-FORMAT = 1
+FORMAT = 2
 
 
 def plain(value: Any) -> Any:
@@ -47,11 +50,10 @@ def plain(value: Any) -> Any:
     return str(value)
 
 
-def export(system: DemoSystem, scenario: Scenario) -> Dict[str, Any]:
-    """One recorded scenario as a dictionary the viewer understands."""
-    config = system.config
+def export_entries(system: DemoSystem, start: int = 0) -> List[Dict[str, Any]]:
+    """Recorder entries from index ``start`` on, as plain dictionaries."""
     entries: List[Dict[str, Any]] = []
-    for entry in system.recorder.entries:
+    for entry in system.recorder.entries[start:]:
         if entry.name in DROPPED:
             continue
         entries.append({
@@ -60,11 +62,19 @@ def export(system: DemoSystem, scenario: Scenario) -> Dict[str, Any]:
             "name": entry.name,
             "args": plain(entry.args),
         })
+    return entries
+
+
+def export_header(system: DemoSystem, key: str, title: str, covers: str,
+                  summary: str) -> Dict[str, Any]:
+    """Everything about a trace except its entries."""
+    config = system.config
     return {
         "format": FORMAT,
-        "key": scenario.key,
-        "title": scenario.title,
-        "summary": scenario.summary,
+        "key": key,
+        "title": title,
+        "covers": covers,
+        "summary": summary,
         "duration": round(system.now, 3),
         "start": system.clock.start_datetime.isoformat(),
         "floors": [
@@ -73,8 +83,15 @@ def export(system: DemoSystem, scenario: Scenario) -> Dict[str, Any]:
         "cabs": list(config.ALL_CAB_IDS),
         "goods_cab": config.GOODS_CAB_ID,
         "start_floors": {str(k): v for k, v in sorted(system.start_floors.items())},
-        "entries": entries,
     }
+
+
+def export(system: DemoSystem, scenario: Scenario) -> Dict[str, Any]:
+    """One recorded scenario as a dictionary the viewer understands."""
+    trace = export_header(system, scenario.key, scenario.title, scenario.covers,
+                          scenario.summary)
+    trace["entries"] = export_entries(system)
+    return trace
 
 
 def to_json(traces: List[Dict[str, Any]]) -> str:

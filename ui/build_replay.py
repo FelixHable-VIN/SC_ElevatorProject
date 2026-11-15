@@ -24,6 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATE = HERE / "replay_template.html"
 DEFAULT_OUT = HERE / "out" / "replay.html"
 PLACEHOLDER = "/*__TRACES__*/[]"
+LIVE_PLACEHOLDER = "/*__LIVE__*/false"
 
 
 def build(keys: Optional[List[str]] = None) -> List[dict]:
@@ -32,11 +33,19 @@ def build(keys: Optional[List[str]] = None) -> List[dict]:
     return [export(scenario.build(), scenario) for scenario in chosen]
 
 
-def render(traces: List[dict]) -> str:
+def render_page(traces: List[dict], live: bool = False) -> str:
+    """The viewer page with ``traces`` embedded; ``live`` for ``ui.live``."""
     template = TEMPLATE.read_text(encoding="utf-8")
-    if PLACEHOLDER not in template:
-        raise RuntimeError(f"{TEMPLATE.name} has lost its {PLACEHOLDER} placeholder")
-    return template.replace(PLACEHOLDER, to_json(traces))
+    for marker in (PLACEHOLDER, LIVE_PLACEHOLDER):
+        if marker not in template:
+            raise RuntimeError(f"{TEMPLATE.name} has lost its {marker} placeholder")
+    page = template.replace(LIVE_PLACEHOLDER, "true" if live else "false")
+    return page.replace(PLACEHOLDER, to_json(traces))
+
+
+def render(traces: List[dict]) -> str:
+    """The self-contained replay page."""
+    return render_page(traces, live=False)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
