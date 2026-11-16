@@ -479,8 +479,9 @@ class EquipmentSimulator(ElevatorEquipment):
     def staff_reset(self, cab_id: Optional[int], credential_id: str) -> None:
         self.observer.on_staff_reset(cab_id, credential_id, self._now)
 
-    def reload_credential_table(self, table: dict) -> None:
-        self.observer.on_credential_table_reload(table, self._now)
+    def reload_credential_table(self, table: dict, credential_id: str) -> None:
+        """A staff member reloads the CREDENTIAL TABLE with their card (q20e)."""
+        self.observer.on_credential_table_reload(table, credential_id, self._now)
 
     # --- physical conditions ---
 

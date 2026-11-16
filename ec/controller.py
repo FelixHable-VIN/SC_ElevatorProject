@@ -39,10 +39,11 @@ The controller depends only on :class:`ElevatorEquipment` and
 
 from __future__ import annotations
 
+import copy
 from typing import Dict, List, Optional, Union
 from pathlib import Path
 
-from .access import AccessControl
+from .access import AccessControl, ReloadResult, normalise_id
 from .cab import Cab
 from .clock import SimulationClock
 from .conditions import (
@@ -85,7 +86,8 @@ class ElevatorController(EquipmentObserver):
         self.clock = clock
         self.equipment = equipment
         self.config = config or Config()
-        self.credential_table = credential_table
+        # Own copy: the sender may reuse its dict (PR #13 review).
+        self.credential_table = copy.deepcopy(credential_table)
 
         #: Turned ON by the staff key (F-SYS-01). The EC starts OFF.
         self.on = False
@@ -327,11 +329,22 @@ class ElevatorController(EquipmentObserver):
             self.monitor.on_staff_reset(cab_id, credential_id, at)
             self.conditions.on_staff_reset(cab_id, credential_id, at)
 
-    def on_credential_table_reload(self, table: dict, at: float = 0.0) -> None:
-        """F-ACC-09: authorized reload, applied at once."""
-        if self.access.reload_table(table):
-            self.credential_table = table
-            self.log.append("CREDENTIAL_TABLE_RELOADED", "", source="controller")
+    def on_credential_table_reload(self, table: dict, credential_id: str,
+                                   at: float = 0.0) -> None:
+        """F-ACC-09, DEC-32, question 20e. access.py decides (staff card,
+        valid table) and alerts on a refusal; the controller records the
+        outcome and keeps a copy of the applied table for the next Turn ON.
+        Accepted while OFF as well (D-25): N-SEC-01 covers state and mode
+        changes, not data loads, and the staff card still authorizes it."""
+        result = self.access.reload_table(table, credential_id)
+        cid = normalise_id(credential_id) if credential_id else ""
+        detail = f"credential {cid or '-'}"
+        if result is ReloadResult.APPLIED:
+            self.credential_table = copy.deepcopy(table)
+            self.log.append("CREDENTIAL_TABLE_RELOADED", detail, source="controller")
+        else:
+            self.log.append("CREDENTIAL_TABLE_RELOAD_REJECTED",
+                            f"{detail}: {result.value}", source="controller")
 
     # ==================================================================
     # callbacks the modules call back into

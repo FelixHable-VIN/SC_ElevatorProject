@@ -37,6 +37,7 @@ full suite on every push and every PR; `main` has never been red.
 | 14 Nov | #11 | Stage 10: trace replay viewer (`ui/`), three recorded demo scenarios, first end-to-end runs of cab + dispatcher + safety + access | Do Dinh Phuc |
 | 15 Nov | — | Stage 10: live console (`python3 -m ui.live`), one recorded scenario per use case UC-01…UC-16, `ui/` switched to `ElevatorController` (D-24) | Do Dinh Phuc |
 | 15 Nov | — | Dispatcher: cabs returning to service in one building-wide input are compared together (F-DSP-04, question 43); found with the live console | Do Dinh Phuc |
+| 15 Nov | #13 | WP-4 follow-up: access control tested end to end through the real cab and controller; reload authorization (D-25) in `access.py`, `controller.py`, `equipment.py`, `simulator.py`; review fixes | Minh Hien |
 
 ### State at 13 Nov (evening)
 
@@ -210,6 +211,31 @@ does not say whether the bell is powered between main power loss and
 backup power on (question 39). We treat it as unpowered, because
 recording an alarm that may not have sounded is the worse failure.
 
+**D-25 · Only a staff card may reload the CREDENTIAL TABLE**
+Table 5 and DEC-06 load the table "on an authorized staff reload", and
+DEC-32 keeps the STAFF CREDENTIAL LIST separate "so staff can still
+authenticate and reload a table", but no requirement says how the
+authorization is given, and the reload signal carried no credential
+(question 20e). Anyone able to send a reload could have replaced every
+resident's permitted floors. We added the authorizing card to the signal:
+`on_credential_table_reload(table, credential_id, at)`.
+`AccessControl.reload_table(table, credential_id)` decides, using the
+same `is_staff()` check as card unlock and staff reset (question 20c):
+`APPLIED`, `NOT_STAFF` or `INVALID_TABLE`. A refusal keeps the current
+table, sends one staff alert and is recorded as
+`CREDENTIAL_TABLE_RELOAD_REJECTED`; an applied reload is recorded with
+the staff credential (normalised, as in `CARD_CHECK` records), and the
+EC keeps its own copy as the table used at the next Turn ON. A reload is
+accepted while the EC is OFF: N-SEC-01 covers key-operated state and mode
+changes, not data loads, maintenance while OFF is plausible, and the
+staff card still authorizes it (PR #13 review).
+Rejected alternatives: a key switch (the SRS gives the reload no key,
+unlike Turn ON and the modes), or trusting the Building Management
+Office link (DEC-32 explicitly ties reloading to staff authentication).
+F-ACC-09's acceptance criterion is unchanged: a staff reload of a table
+that revokes a card takes effect at once. Agreed with WP-6 on 14 Nov.
+Verified by the `test_decision_q20e_*` tests in `tests/test_access.py`.
+
 ### Process
 
 **D-15 · Tests are named after the acceptance criterion they verify**
@@ -232,7 +258,8 @@ priority list (question 41). Nothing writes the cab message display
 directly any more.
 
 **D-23 · The EC starts OFF**
-Nothing is accepted before Turn ON (N-SEC-01). Turn ON validates the
+Nothing is accepted before Turn ON (N-SEC-01), except a staff-authorized
+CREDENTIAL TABLE reload (D-25). Turn ON validates the
 configuration (F-SYS-01: `CONFIGURATION ERROR` on every display), loads
 the CREDENTIAL TABLE, and resumes dispatching unless fire handling is in
 force. Turn OFF never releases a fire recall (F-SYS-06), and a fire
@@ -269,6 +296,8 @@ merge. No direct pushes to `main`.
 - **Q-7, Q-8** the two door ambiguities (D-12, D-13) — these were
   resolved after the first round of questions was sent and have not yet
   been put to them.
+- **Q-20e** how a CREDENTIAL TABLE reload is authorized (D-25); our
+  answer is in the code, theirs is still to come.
 - **Q-6** the waiting-time target against the fixed dispatching rule.
   Group 1 replied on 10 Nov that this is pending a normal-traffic
   simulation they have not run. With our clock a 60-minute run of the

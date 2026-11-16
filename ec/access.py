@@ -90,6 +90,14 @@ class CheckResult(Enum):
         return self in (CheckResult.ACCEPTED, CheckResult.STAFF)
 
 
+class ReloadResult(Enum):
+    """Outcome of a staff reload of the CREDENTIAL TABLE (question 20e)."""
+
+    APPLIED = "APPLIED"                # staff card and valid table: now in use
+    NOT_STAFF = "NOT_STAFF"            # card not on the STAFF CREDENTIAL LIST
+    INVALID_TABLE = "INVALID_TABLE"    # staff card, but the table is invalid
+
+
 @dataclass(frozen=True)
 class Credential:
     """One parsed CREDENTIAL TABLE row. Floors are Floor Indices."""
@@ -247,9 +255,11 @@ class AccessControl:
     unlocks and messages are kept per cab.
 
     ``record`` receives one :class:`CheckRecord` per check (F-ACC-11);
-    WP-6 connects it to the event log. ``show_message`` writes to the cab
-    message display and defaults to ``equipment.set_cab_message``; WP-1 or
-    WP-6 can route it through the F-CAB-26 message precedence later.
+    ``controller.py`` connects it to ``EventLog.record_access_check``.
+    ``show_message`` writes a card message for a cab; ``controller.py``
+    routes it into the cab's message precedence (``Cab.set_access_message``,
+    F-CAB-26). It defaults to ``equipment.set_cab_message`` so the module
+    also runs on its own.
     """
 
     def __init__(
@@ -297,19 +307,34 @@ class AccessControl:
             return False
         return True
 
-    def reload_table(self, table: object) -> bool:
-        """Authorized staff reload (F-ACC-09), applied at once, no restart.
+    def reload_table(self, table: object, credential_id: str) -> ReloadResult:
+        """Staff reload (F-ACC-09), applied at once, no restart.
 
-        Running unlocks finish their time; an invalid table is rejected and
-        the previous one stays in use (question 14).
+        Only a card on the STAFF CREDENTIAL LIST may reload (DEC-32,
+        question 20e); any other card is refused and the current table
+        stays in use. Running unlocks finish their time; an invalid table is
+        rejected and the previous one stays in use (question 14). Every
+        refusal sends one staff alert.
+
+        Raises TypeError for a credential that is neither a string nor None,
+        so a caller still using the old ``(table, at)`` form fails loudly
+        instead of being refused as NOT_STAFF (PR #13 review).
         """
+        if credential_id is not None and not isinstance(credential_id, str):
+            raise TypeError("credential_id must be a str, got "
+                            f"{type(credential_id).__name__}")
+        cid = normalise_id(credential_id) if credential_id else ""
+        if not cid or not self.is_staff(cid):
+            self._alert(f"CREDENTIAL TABLE reload refused: credential "
+                        f"{cid or '-'} is not a staff card; current table kept")
+            return ReloadResult.NOT_STAFF
         try:
             self._table = parse_credential_table(table, self.config)
         except CredentialTableError as problem:
             self._alert(f"CREDENTIAL TABLE reload rejected ({problem}); "
                         "previous table kept")
-            return False
-        return True
+            return ReloadResult.INVALID_TABLE
+        return ReloadResult.APPLIED
 
     # ----- checks (F-ACC-02 to F-ACC-06, F-ACC-11, F-ACC-13) ------------
 

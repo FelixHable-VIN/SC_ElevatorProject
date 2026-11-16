@@ -230,8 +230,13 @@ class EquipmentObserver(ABC):
     def on_staff_reset(self, cab_id: Optional[int], credential_id: str, at: float) -> None:
         """Authorized staff reset; cab_id None means all cabs (DEC-20)."""
 
-    def on_credential_table_reload(self, table: dict, at: float) -> None:
-        """Authorized reload of the CREDENTIAL TABLE (F-ACC-09)."""
+    def on_credential_table_reload(self, table: dict, credential_id: str, at: float) -> None:
+        """Staff reload of the CREDENTIAL TABLE (F-ACC-09, DEC-32).
+
+        ``credential_id`` is the staff card that authorizes the reload
+        (open question 20e); the EC applies the table only for a card on
+        the STAFF CREDENTIAL LIST.
+        """
 
     # --- external systems (3.1.4) ---
 

@@ -151,7 +151,7 @@ class LiveSession:
         if scenario:
             # The scenario built its own table; give simple-mode passengers
             # their card there too, through the same authorized reload.
-            self.system.sim.reload_credential_table(credential_table(LIVE_CREDENTIALS))
+            self.system.sim.reload_credential_table(credential_table(LIVE_CREDENTIALS), STAFF_CARD)
         self.people = Passengers(self.system, ANY_FLOOR_CARD)
 
     # --- reading ---------------------------------------------------------
