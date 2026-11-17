@@ -104,12 +104,28 @@ random floors, one call every 20 s.
 | Residential, 2 days | on | 20568 / 20494 / 20504 / 20501 | 0.36 % | 12.7 s | 39 s |
 | Normal, 2 days | off | 27567 / 26823 / 26732 / 26425 | 4.14 % | 19.7 s | 52 s |
 | Normal, 2 days | on | 27058 / 27079 / 27024 / 27012 | 0.25 % | 20.1 s | 53 s |
+| Residential, 31 days | on | 319309 / 319302 / 319293 / 319300 | 0.01 % | 12.9 s | 40 s |
+| Normal, 31 days | on | 422511 / 422259 / 422440 / 422295 | 0.06 % | 20.4 s | 55 s |
+
+The month-end records the wear meter wrote in the 31-day runs
+(N-WEAR-02):
+
+```
+2026-12-17 10:00:00.5  WEAR_MONTH_END  month 1 of 6: cab 1 308676, cab 2 308631, cab 3 308622, cab 4 308602 floors; spread 0.02%   (residential)
+2026-12-17 10:00:00.5  WEAR_MONTH_END  month 1 of 6: cab 1 408291, cab 2 408606, cab 3 408435, cab 4 408461 floors; spread 0.08%   (normal)
+```
 
 The SRS rule alone breaks N-WEAR-02 under both profiles. With balancing
-the spread stays far inside the limit and waiting time moves by less
-than half a second.
+the month-end spread is under 0.1 %, and the worst daily sample over the
+month was 0.48 %, on day 1. The average wait moves by less than a second
+and stays well inside N-PERF-05 (35 s average, 90 s for 95 %). The
+balancing mode switched 68 and 60 times, all within the first two days.
+After that the tie-break of F-DSP-31 alone keeps the counters together.
+One passenger in the normal run gave up after 240 s, about one in
+134 000.
 
-A six-month run (N-WEAR-03) would take about 25 hours of real time and
-was not done. Since the six-month spread is computed over the same
-cumulative counters that the month-end checks already keep below 2 %, it
-cannot exceed 5 % unless a single month does (item 45).
+A six-month run (N-WEAR-03) would take about 2.5 hours of real time and
+has not been done yet. The six-month figure is the same cumulative
+spread, sampled at the end of month 6 and checked against a looser limit
+(item 45). Once past `WEAR_MIN_FLOORS`, the controller keeps that spread
+below the trigger at all times.
