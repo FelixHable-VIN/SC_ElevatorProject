@@ -417,6 +417,32 @@ class TestBuildingWideInputs(ControllerTestCase):
         # cab 4 waits at 15, one floor away; cab 1 at the lobby heard first
         self.assertEqual(self.ec.dispatcher.request(16, UP).assigned_cab, 4)
 
+    def _three_calls_for_cab_4(self):
+        for floor in (20, 21, 22):                        # cab 4 at 15 is nearest
+            self.sim.press_elevator_button(floor, UP)
+            self.sim.release_elevator_button(floor, UP)
+        self.clock.advance(0.5)
+        self.assertGreaterEqual(len(self.ec.dispatcher.assigned_requests(4)), 2)
+
+    def test_f_dsp_14_power_lost_with_several_calls_on_one_cab(self):
+        """Found with the live console: three calls, then a power cut, crashed."""
+        self._three_calls_for_cab_4()
+        self.sim.send_power_event(PowerEvent.MAIN_POWER_LOST)
+        self.clock.advance(1.0)
+        self.assertEqual(self.ec.dispatcher.assigned_requests(4), [])
+        self.sim.send_power_event(PowerEvent.MAIN_POWER_RESTORED)
+        self.clock.advance(1.0)
+        for floor in (20, 21, 22):
+            self.assertIsNotNone(self.ec.dispatcher.request(floor, UP).assigned_cab)
+
+    def test_f_dsp_14_cab_lost_with_several_calls_reassigns_all_of_them(self):
+        self._three_calls_for_cab_4()
+        self.sim.set_emergency_stop(4, True)
+        self.clock.advance(1.0)
+        self.assertEqual(self.ec.dispatcher.assigned_requests(4), [])
+        for floor in (20, 21, 22):
+            self.assertNotIn(self.ec.dispatcher.request(floor, UP).assigned_cab, (None, 4))
+
 
 class TestArchitecture(unittest.TestCase):
 

@@ -32,6 +32,7 @@ import argparse
 import json
 import sys
 import threading
+import traceback
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -298,6 +299,18 @@ def _ride(s: LiveSession, a: Dict[str, Any]) -> None:
     s.people.add(origin, destination, _bool(a.get("card", True), "card"))
 
 
+def _move(s: LiveSession, a: Dict[str, Any]) -> None:
+    """Furniture in the goods elevator (UC-04): HOLD, pickup, destination."""
+    floors = s.config.ALL_FLOORS
+    origin = _int(a.get("from"), min(floors), max(floors), "from")
+    destination = _int(a.get("to"), min(floors), max(floors), "to")
+    if origin == destination:
+        raise InputError("pick two different floors")
+    if s.people.moving_furniture():
+        raise InputError("the goods elevator is already moving furniture; wait for it")
+    s.people.add_move(origin, destination)
+
+
 def _fix(s: LiveSession, a: Dict[str, Any]) -> None:
     """Repair everything at one cab, then the staff reset it needs.
 
@@ -316,6 +329,11 @@ def _fix(s: LiveSession, a: Dict[str, Any]) -> None:
         if not valid:
             sim.set_signal_valid(cab, signal, True)
     s.system.clock.at(0.5, lambda: sim.staff_reset(cab, STAFF_CARD), label="live-fix-reset")
+
+    def key_back() -> None:                 # a key left in HOLD or SERVICE
+        if s.system.cabs[cab].mode is not OperatingMode.AUTO:
+            sim.turn_mode_key(cab, OperatingMode.AUTO)
+    s.system.clock.at(1.0, key_back, label="live-fix-key")
 
 
 def _fire_over(s: LiveSession, a: Dict[str, Any]) -> None:
@@ -364,6 +382,7 @@ def _power(s: LiveSession, a: Dict[str, Any]) -> None:
 #: Every input the page may send: the simulator's test-control interface.
 ACTIONS: Dict[str, Callable[[LiveSession, Dict[str, Any]], None]] = {
     "ride": _ride,
+    "move": _move,
     "fix": _fix,
     "fire_over": _fire_over,
     "hall": _hall,
@@ -494,6 +513,13 @@ def make_handler(console: Console, page: str) -> type:
                 self._json(HTTPStatus.OK, route(body))
             except (InputError, ValueError) as error:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except Exception as error:      # a bug: say so instead of hanging up
+                traceback.print_exc()
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                    "error": f"{type(error).__name__} inside the controller or the "
+                             f"console. Details are in the terminal; press "
+                             f"“Start over” and please report what you did.",
+                    "internal": True})
 
     return Handler
 

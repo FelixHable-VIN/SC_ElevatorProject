@@ -7,6 +7,35 @@ The EC coordinates five cabs (1–4 passenger, 5 goods) in a 25-floor
 residential building (B1, 1–24). This repository is the Phase 2 software
 simulation; no real hardware is involved.
 
+## Try the GUI yourself
+
+You need Python 3.10 or newer and nothing else: no `pip install`, no
+internet connection once the code is on your machine.
+
+```bash
+git clone https://github.com/FelixHable-VIN/SC_ElevatorProject.git
+cd SC_ElevatorProject
+python3 -m ui.live          # Windows: py -m ui.live
+```
+
+Your browser opens http://127.0.0.1:8765/ by itself (if it does not,
+open that address). Pick two floors and press *Send*, or try the buttons
+in the sections on the right. Stop the server with Ctrl+C in the
+terminal.
+
+- *Address already in use*: another copy is still running, or the port
+  is taken. Stop the other one, or run `python3 -m ui.live --port 8766`
+  and open http://127.0.0.1:8766/.
+- *python3 not found* on Windows: use `py`; on macOS, install Python from
+  python.org.
+- The server answers only your own computer, so nobody else on the
+  network can drive your building. Everyone runs their own copy.
+- No server at all: `python3 -m ui.build_replay` writes
+  `ui/out/replay.html`, the twelve recorded scenarios, which opens by
+  double-click.
+
+More detail in [The GUI: live console and replay](#the-gui-live-console-and-replay).
+
 ## Current state — Stage 1 of 10
 
 Only the **test harness** exists. There is no controller yet, on purpose:
@@ -74,14 +103,26 @@ interface, exactly as the tests drive it.
 python3 -m ui.live          # opens http://127.0.0.1:8765/ ; Windows: py -m ui.live
 ```
 
-It opens in the **Simple** view. Pick two floors and press *Send*: a
-person calls an elevator, gets in, shows a key card if the floor needs
-one, rides and gets out, and the list says what happened in plain words
-(a visitor without a card is refused floors other than B1 and 1). The
-*Make something happen* buttons start a fire alarm, a power cut, an
-Emergency Stop, a breakdown or a blocked door on the chosen elevator, each
-with a short explanation; *Fix it* and *The fire is over* repair and
-staff-reset again.
+It opens in the **Simple** view: the building, the five elevators next to
+it (click one to choose it), and four sections on the right, one open at
+a time.
+
+- *Send a person*: pick two floors and press *Send*. The person calls an
+  elevator, gets in, shows a key card if the floor needs one, rides and
+  gets out. A visitor without a card is refused floors other than B1 and 1.
+- *Move furniture*: the goods elevator (5) never answers ▲▼ calls
+  (DEC-02). Staff turn its key to HOLD, fetch the furniture, carry it
+  non-stop and turn the key back to AUTO (UC-04).
+- *Trouble in one elevator*: Emergency Stop, break down, jam the door
+  (a door fault: out of service until fixed) or block the doorway (the
+  door only reopens). *Fix elevator N* repairs it, resets it with a staff
+  card and turns a key left in HOLD or SERVICE back to AUTO. An
+  out-of-service elevator also has the button on its own card.
+- *Whole building*: fire alarm and *The fire is over*, power cut and
+  power back, the system key, and *Start over*.
+
+Every button says in one line what it does, and every click explains
+what the controller does about it. *What's happening* lists each trip.
 
 The **Advanced** switch shows the full panel instead.
 Click ▲/▼ at any landing; click a cab (or its card) for its panel: floor
