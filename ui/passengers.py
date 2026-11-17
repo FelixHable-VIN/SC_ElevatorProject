@@ -10,6 +10,11 @@ doors open at it. Every step is reported in plain words.
 The EC decides everything, as always. If it refuses the floor, recalls
 the cab for a fire or stops it with a fault, the passenger notices and
 says so; nothing here works around the controller.
+
+A :class:`Move` is the goods elevator's job (UC-04, DEC-02): cab 5 takes
+no landing calls, so a furniture move is staff turning its key to HOLD,
+selecting the pickup floor, loading, selecting the destination,
+unloading and turning the key back to AUTO.
 """
 
 from __future__ import annotations
@@ -25,11 +30,16 @@ from .demo_system import DemoSystem
 #: Weight one passenger adds to a cab.
 PERSON_KG = 75.0
 
-#: How long a finished passenger stays in the list (simulated seconds).
-SHOW_DONE_FOR = 20.0
+#: How many finished trips stay in the list. A count, not a time: at 8x
+#: a few simulated seconds pass before anyone can read them.
+SHOW_DONE = 8
 
 #: A passenger who has waited this long gives up (simulated seconds).
 GIVE_UP_AFTER = 240.0
+
+#: Weight of the furniture in a move, and how long loading takes.
+FURNITURE_KG = 250.0
+LOADING_TIME = 4.0
 
 
 @dataclass
@@ -51,10 +61,25 @@ class Passenger:
     def direction(self) -> Direction:
         return Direction.UP if self.destination > self.origin else Direction.DOWN
 
+    kind = "person"
+
     def as_dict(self) -> dict:
-        return {"id": self.id, "from": floor_label(self.origin),
+        return {"id": self.id, "kind": self.kind, "from": floor_label(self.origin),
                 "to": floor_label(self.destination), "state": self.state,
                 "cab": self.cab, "text": self.text, "ok": self.ok}
+
+
+@dataclass
+class Move(Passenger):
+    """Furniture carried in the goods elevator, in HOLD (UC-04)."""
+
+    stage: str = "key"           # key, fetch, loading, carry, unloading
+    stage_at: float = 0.0
+    loaded: bool = False
+    press_floor: Optional[int] = None
+    press_at: float = 0.0
+
+    kind = "goods"
 
 
 class Passengers:
@@ -80,15 +105,38 @@ class Passengers:
         self._waiting_text(person)
         return person
 
+    def add_move(self, origin: int, destination: int) -> Move:
+        """Staff move furniture in the goods elevator (UC-04)."""
+        system = self.system
+        cab = system.config.GOODS_CAB_ID
+        move = Move(next(self._ids), origin, destination, self.card, system.now,
+                    state="riding", cab=cab, stage_at=system.now)
+        self.people.append(move)
+        system.note(f"Furniture to move from floor {floor_label(origin)} to floor "
+                    f"{floor_label(destination)}. Staff turn the goods elevator's key "
+                    f"to HOLD: it takes no calls and keeps its doors open.",
+                    "UC-04, DEC-02, F-MOD-10")
+        if system.cabs[cab].mode is not OperatingMode.HOLD:
+            system.sim.turn_mode_key(cab, OperatingMode.HOLD)
+        move.text = f"Staff turned elevator {cab}'s key to HOLD."
+        return move
+
+    def moving_furniture(self) -> bool:
+        return any(isinstance(p, Move) and p.state != "done" for p in self.people)
+
     def as_list(self) -> List[dict]:
         return [p.as_dict() for p in self.people]
 
     def step(self) -> None:
-        now = self.system.now
-        self.people = [p for p in self.people
-                       if p.done_at is None or now - p.done_at < SHOW_DONE_FOR]
+        done = [p for p in self.people if p.done_at is not None]
+        if len(done) > SHOW_DONE:
+            old = {id(p) for p in sorted(done, key=lambda p: p.done_at)[:-SHOW_DONE]}
+            self.people = [p for p in self.people if id(p) not in old]
         for person in self.people:
-            if person.state == "waiting":
+            if isinstance(person, Move):
+                if person.state != "done":
+                    self._move(person)
+            elif person.state == "waiting":
                 self._wait(person)
             elif person.state == "boarding":
                 self._board(person)
@@ -188,6 +236,80 @@ class Passengers:
                       f"Choose elevator {p.cab} and press “Fix it”.")
         elif wanted:
             p.text = f"Riding elevator {p.cab} to floor {floor_label(p.destination)}."
+
+    def _move(self, m: Move) -> None:
+        system, sim = self.system, self.system.sim
+        cab_id = m.cab
+        cab = system.cabs[cab_id]
+        now = system.now
+        if (not system.ec.monitor.is_available(cab_id) or cab.recalling
+                or not system.ec.on):
+            return self._end_move(m, False, f"Stopped: {self._reason(cab_id)}.")
+        if now - m.since > GIVE_UP_AFTER:
+            return self._end_move(m, False, "Took too long; the move was called off.")
+        if m.press_floor is not None and now >= m.press_at:
+            system.select(cab_id, m.press_floor)
+            m.press_floor = None
+
+        if m.stage != "key" and cab.mode is not OperatingMode.HOLD:
+            return self._end_move(m, False, f"Elevator {cab_id}'s key was turned back "
+                                            f"to {cab.mode.value}; the move was called off.")
+        if m.stage == "key":
+            if cab.mode is not OperatingMode.HOLD:
+                if now - m.stage_at > 3.0:
+                    return self._end_move(m, False, f"Elevator {cab_id} did not switch to HOLD.")
+                return
+            status = sim.status(cab_id)
+            if status.door_state is not DoorState.OPEN or not status.in_door_zone:
+                m.text = f"Elevator {cab_id} is in HOLD and opening its doors…"
+                return
+            if status.floor == m.origin:
+                return self._load(m)
+            self._press(m, m.origin, "fetch")
+            m.text = (f"Elevator {cab_id} is in HOLD. Going straight to floor "
+                      f"{floor_label(m.origin)} for the furniture…")
+        elif m.stage == "fetch":
+            if self._open_at(cab_id, m.origin):
+                self._load(m)
+        elif m.stage == "loading":
+            if now - m.stage_at >= LOADING_TIME:
+                self._press(m, m.destination, "carry")
+                m.text = (f"Loaded. Elevator {cab_id} goes non-stop to floor "
+                          f"{floor_label(m.destination)}…")
+        elif m.stage == "carry":
+            if self._open_at(cab_id, m.destination):
+                sim.set_load(cab_id, max(0.0, sim.status(cab_id).load_kg - FURNITURE_KG))
+                m.loaded = False
+                m.stage, m.stage_at = "unloading", now
+                m.text = f"Unloading at floor {floor_label(m.destination)}…"
+        elif m.stage == "unloading":
+            if now - m.stage_at >= LOADING_TIME:
+                self._end_move(m, True, f"Delivered to floor {floor_label(m.destination)} in "
+                                        f"{now - m.since:.0f} s. Elevator {cab_id} is back "
+                                        f"in AUTO.")
+
+    def _press(self, m: Move, floor: int, stage: str) -> None:
+        """Show the card if the floor needs one, press the floor half a second later."""
+        if m.card is not None and floor not in self.system.config.PUBLIC_FLOORS:
+            self.system.sim.present_card(m.cab, m.card)
+        m.press_floor, m.press_at = floor, self.system.now + 0.5
+        m.stage, m.stage_at = stage, self.system.now
+
+    def _load(self, m: Move) -> None:
+        sim = self.system.sim
+        sim.set_load(m.cab, sim.status(m.cab).load_kg + FURNITURE_KG)
+        m.loaded = True
+        m.stage, m.stage_at = "loading", self.system.now
+        m.text = f"Loading the furniture at floor {floor_label(m.origin)}…"
+
+    def _end_move(self, m: Move, ok: bool, text: str) -> None:
+        sim = self.system.sim
+        if m.loaded:
+            sim.set_load(m.cab, max(0.0, sim.status(m.cab).load_kg - FURNITURE_KG))
+            m.loaded = False
+        if self.system.cabs[m.cab].mode is OperatingMode.HOLD:
+            sim.turn_mode_key(m.cab, OperatingMode.AUTO)     # the key goes back
+        self._finish(m, ok, text)
 
     def _reason(self, cab_id: int) -> str:
         ec = self.system.ec

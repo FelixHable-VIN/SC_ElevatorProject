@@ -338,7 +338,10 @@ class Dispatcher:
             if lost or full:
                 reason = "Unavailable" if lost else "Full"
                 for request in self.assigned_requests(cab_id):
-                    self._unassign(request, reason)
+                    # Taking one call away tells the cab, which reports back
+                    # here and may already have taken the rest away.
+                    if request.assigned_cab == cab_id:
+                        self._unassign(request, reason)
         self.evaluate()
 
     def on_request_served(self, cab_id: int, floor: int, direction: Direction) -> bool:

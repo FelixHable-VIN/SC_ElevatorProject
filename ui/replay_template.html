@@ -180,25 +180,52 @@ body.live:not(.simple) .simple-only { display: none !important; }
 .modeswitch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
 .modeswitch button { border: 0; border-radius: 0; min-height: 30px; }
 .modeswitch button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
-.easy { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.easy h2 { font-size: 15px; margin: 0; display: flex; gap: 8px; align-items: center; }
-.easy h2 .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-size: 12px; }
-.easy .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.easy select { min-width: 70px; }
-.easy .go { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600; }
+.easy { display: flex; flex-direction: column; gap: 8px; }
+.acc > summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px; }
+.acc > summary::-webkit-details-marker { display: none; }
+.acc > summary::after { content: "▸"; margin-left: auto; color: var(--text-3); transition: transform .15s; }
+.acc[open] > summary::after { transform: rotate(90deg); }
+.acc > summary:hover { background: var(--panel-2); }
+.acc > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.acc .ico { font-size: 18px; width: 24px; text-align: center; }
+.acc .ttl { display: flex; flex-direction: column; line-height: 1.25; }
+.acc .ttl b { font-size: 14px; }
+.acc .ttl small { color: var(--text-3); font-size: 12px; }
+.acc .body { padding: 2px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.easy .row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.easy label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.easy select { min-width: 72px; }
+.easy p.hint { margin: 0; line-height: 1.4; }
+.easy .check { font-size: 13px; }
+.easy .go { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600; min-width: 84px; }
 .easy .go:hover { filter: brightness(1.08); background: var(--accent); }
-.easy .big { flex: 1 1 140px; text-align: left; line-height: 1.25; padding: 7px 10px; }
-.easy .big small { display: block; color: var(--text-3); font-size: 11.5px; }
+.easy .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.easy .big { text-align: left; line-height: 1.25; padding: 8px 10px; min-height: 52px; }
+.easy .big b { font-weight: 600; }
+.easy .big small { display: block; color: var(--text-3); font-size: 11.5px; margin-top: 2px; }
+.easy .big.wide { grid-column: 1 / -1; }
 .easy .big.on { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
 .easy .big.on small { color: var(--bad); }
-.easy .cabpick button { min-width: 38px; }
-.easy .cabpick button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent); font-weight: 600; }
-.people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow-y: auto; }
-.people li { display: grid; grid-template-columns: 70px 1fr; gap: 8px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--panel-2); }
-.people li b { font-family: var(--mono); font-weight: 600; }
+.easy .big.fix { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.easy .big.fix small { color: var(--ok); }
+.activity { padding: 10px 12px; }
+.activity h3, .cardscol h3 { font-size: 13px; margin: 0 0 8px; color: var(--text-2); font-weight: 600; }
+.cardscol h3 small { font-weight: 400; color: var(--text-3); }
+.people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.people li { display: grid; grid-template-columns: 76px 1fr; gap: 8px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--panel-2); }
+.people li b { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
 .people li.ok { background: var(--ok-bg); color: var(--ok); }
 .people li.bad { background: var(--bad-bg); color: var(--bad); }
 .people .none { color: var(--text-3); font-size: 12.5px; background: none; display: block; padding: 0; }
+body.live.simple .main { grid-template-columns: auto minmax(200px, 1fr) 360px; }
+body.live.simple .head, body.live.simple .floor { grid-template-columns: 28px 62px repeat(var(--cabs), 54px); }
+body.live.simple .cabs-layer { left: 90px; grid-template-columns: repeat(var(--cabs), 54px); }
+body.live.simple .grid { min-width: 0; width: max-content; }
+body.live.simple .cards { grid-template-columns: 1fr; }
+body.live.simple .card { cursor: pointer; }
+body.live.simple .card .fixit { margin-top: 6px; width: 100%; background: var(--ok-bg); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+@media (max-width: 1100px) { body.live.simple .main { grid-template-columns: auto minmax(0, 1fr); } body.live.simple .easy { grid-column: 1 / -1; } }
+@media (max-width: 700px) { body.live.simple .main { grid-template-columns: minmax(0, 1fr); } }
 .divider { border-top: 1px solid var(--line); }
 </style>
 </head>
@@ -237,7 +264,7 @@ body.live:not(.simple) .simple-only { display: none !important; }
     <button id="next" class="replay-only" title="Next caption (])">Step ▶</button>
     <button id="stepLive" class="live-only adv-only" title="Advance simulated time by 1 s">+1 s</button>
     <span class="hint live-only adv-only" style="flex:1 1 200px">Click ▲▼ at any landing. Click a cab for its panel. Hold a button to hold it.</span>
-    <span class="hint live-only simple-only" style="flex:1 1 200px">The building runs by itself. Pause any time; speed it up if you get bored.</span>
+    <span class="hint live-only simple-only" style="flex:1 1 200px">Time runs by itself. Pause it or change the speed at any time.</span>
     <div class="scrub replay-only">
       <div class="ticks" id="ticks"></div>
       <input id="scrub" type="range" min="0" max="100" step="0.05" value="0" aria-label="Simulated time">
@@ -253,9 +280,9 @@ body.live:not(.simple) .simple-only { display: none !important; }
     <section class="panel building" aria-label="Building">
       <div class="grid" id="grid"></div>
       <div class="legend simple-only live-only">
-        <span><span class="badge">3</span> next to a floor: elevator 3 is coming</span>
-        <span><i class="o"></i>red: out of service</span><span><i class="m"></i>blue: moving</span>
-        <span>▲▼ on the left are the call buttons: click one to call an elevator</span>
+        <span><b>▲▼</b> call buttons: click one to call an elevator</span>
+        <span><span class="badge">3</span> elevator 3 is on its way</span>
+        <span><i class="m"></i>moving</span><span><i class="o"></i>out of service</span><span><i class="g"></i>goods elevator</span>
       </div>
       <div class="legend adv-only">
         <span><i></i>idle or stopped</span><span><i class="m"></i>moving</span>
@@ -265,40 +292,55 @@ body.live:not(.simple) .simple-only { display: none !important; }
         <span><span class="lantern-badge">▲1</span> arrival lantern</span>
       </div>
     </section>
+    <section class="cardscol live-only simple-only" id="cardsHome" aria-label="Elevators">
+      <h3>Elevators <small>click one to choose it</small></h3>
+    </section>
     <aside class="side">
-      <section class="panel easy live-only simple-only" id="easy" aria-label="Try it">
-        <h2><span class="n">1</span>Send a person</h2>
-        <div class="row">
-          <label for="rideFrom">from floor</label><select id="rideFrom"></select>
-          <label for="rideTo">to floor</label><select id="rideTo"></select>
-        </div>
-        <div class="row">
-          <label><input type="checkbox" id="rideCard" checked> has a key card</label>
-          <span class="hint">(without one, only B1 and 1 are allowed)</span>
-        </div>
-        <div class="row">
-          <button class="go" id="rideGo">Send ▶</button>
-          <button id="rideRandom">Send 5 random people</button>
-        </div>
-        <ul class="people" id="people"></ul>
-        <div class="divider"></div>
-        <h2><span class="n">2</span>Make something happen</h2>
-        <div class="row">
-          <button class="big" id="eFire"></button>
-          <button class="big" id="ePower"></button>
-        </div>
-        <div class="row cabpick" id="eCabs"><span>to elevator</span></div>
-        <div class="row">
-          <button class="big" id="eStop"></button>
-          <button class="big" id="eBreak"></button>
-        </div>
-        <div class="row">
-          <button class="big" id="eDoor"></button>
-          <button class="big" id="eFix"><b>🔧 Fix it</b><small>repair and staff reset</small></button>
-        </div>
-        <div class="row">
-          <button class="big" id="eSystem"></button>
-        </div>
+      <section class="easy live-only simple-only" id="easy" aria-label="Try it">
+        <details class="panel acc" name="easy" id="accPerson" open>
+          <summary><span class="ico">🧍</span><span class="ttl"><b>Send a person</b><small>a ride in a passenger elevator (1–4)</small></span></summary>
+          <div class="body">
+            <div class="row"><label>From floor <select id="rideFrom"></select></label><label>to floor <select id="rideTo"></select></label></div>
+            <label class="check"><input type="checkbox" id="rideCard" checked> Has a key card <span class="hint">· without one, only B1 and 1</span></label>
+            <div class="row"><button class="go" id="rideGo">Send</button><button id="rideRandom">Send 5 random people</button></div>
+          </div>
+        </details>
+        <details class="panel acc" name="easy" id="accGoods">
+          <summary><span class="ico">📦</span><span class="ttl"><b>Move furniture</b><small>with the goods elevator (5)</small></span></summary>
+          <div class="body">
+            <p class="hint">Elevator 5 never answers the ▲▼ buttons. Staff turn its key to HOLD, and it then goes only where they send it, with its doors kept open.</p>
+            <div class="row"><label>From floor <select id="moveFrom"></select></label><label>to floor <select id="moveTo"></select></label></div>
+            <div class="row"><button class="go" id="moveGo">Move it</button></div>
+          </div>
+        </details>
+        <details class="panel acc" name="easy" id="accCab">
+          <summary><span class="ico">⚠️</span><span class="ttl"><b>Trouble in one elevator</b><small>stop it, break it, jam or block its door</small></span></summary>
+          <div class="body">
+            <div class="row"><label>Elevator <select id="eCab"></select></label><span class="hint">or click an elevator on the left</span></div>
+            <div class="btns">
+              <button class="big" id="eStop"></button>
+              <button class="big" id="eBreak"></button>
+              <button class="big" id="eJam"></button>
+              <button class="big" id="eDoor"></button>
+              <button class="big fix wide" id="eFix"></button>
+            </div>
+          </div>
+        </details>
+        <details class="panel acc" name="easy" id="accBuilding">
+          <summary><span class="ico">🏢</span><span class="ttl"><b>Whole building</b><small>fire alarm, power cut, system key</small></span></summary>
+          <div class="body">
+            <div class="btns">
+              <button class="big" id="eFire"></button>
+              <button class="big" id="ePower"></button>
+              <button class="big" id="eSystem"></button>
+              <button class="big" id="eRestart"><b>↺ Start over</b><small>a fresh, empty building</small></button>
+            </div>
+          </div>
+        </details>
+        <section class="panel activity" aria-label="What is happening">
+          <h3>What's happening</h3>
+          <ul class="people" id="people"></ul>
+        </section>
       </section>
       <section class="panel ctl live-only adv-only" id="ctl" aria-label="Selected cab"></section>
       <div class="cards" id="cards"></div>
@@ -529,9 +571,12 @@ function buildStatic() {
   const reserve = LIVE ? 330 : 270;
   const rowPx = Math.max(16, Math.min(26, Math.floor((window.innerHeight - reserve) / floors.length)));
   document.documentElement.style.setProperty("--row", rowPx + "px");
-  let html = `<div class="head"><div></div><div style="text-align:left;padding-left:4px">landing</div>`;
-  const word = LIVE && live.simple ? "elevator" : "cab";
-  for (const c of trace.cabs) html += `<div class="${c === trace.goods_cab ? "goods" : ""}">${c === trace.goods_cab ? `${word} ${c} · goods` : `${word} ${c}`}</div>`;
+  const simple = LIVE && live.simple;
+  let html = `<div class="head"><div></div><div style="text-align:left;padding-left:4px">${simple ? "call" : "landing"}</div>`;
+  for (const c of trace.cabs) {
+    const name = simple ? (c === trace.goods_cab ? `${c} goods` : `${c}`) : (c === trace.goods_cab ? `cab ${c} · goods` : `cab ${c}`);
+    html += `<div class="${c === trace.goods_cab ? "goods" : ""}"${simple ? ` title="elevator ${c}"` : ""}>${name}</div>`;
+  }
   html += `</div>`;
   const top = trace.floors.length - 1;
   const lamp = (i, d, sym) => LIVE
@@ -656,10 +701,13 @@ function render() {
       const people = Math.round(cs.load / 75);
       const going = [...s.lamps[c]].sort((x, y) => x - y).map(fl).join(", ");
       const where = cs.floor === null ? "?" : fl(cs.floor);
-      const doing = out ? "out of service" : moving ? `moving${going ? " to " + going : ""}` : doorWord === "closed" ? "waiting" : `doors ${doorWord}`;
+      const doing = out ? outReason(cs, st) : moving ? `moving${going ? " to " + going : ""}` : doorWord === "closed" ? "waiting" : `doors ${doorWord}`;
+      const inside = c === trace.goods_cab && cs.load >= 200 ? "furniture" : people === 1 ? "1 person" : people + " people";
+      const blocked = cs.doorway === "OBSTRUCTED" ? ` · <span style="color:var(--warn)">doorway blocked</span>` : "";
+      const fix = out && troubleAt(cs) ? `<button class="fixit" data-fix="${c}">🔧 Fix elevator ${c}</button>` : "";
       cards.push([c, `<div class="top"><span class="name">elevator ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
         <div class="disp">floor ${escapeHtml(where)}</div>
-        <div class="meta">${doing} · ${people === 1 ? "1 person" : people + " people"}${extra.length ? " · " + extra.join(" · ") : ""}</div>${msg}`]);
+        <div class="meta">${out ? `<span style="color:var(--bad)">${escapeHtml(doing)}</span>` : doing} · ${inside}${blocked}</div>${msg}${fix}`]);
       continue;
     }
     cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
@@ -706,7 +754,7 @@ function renderCaption(s) {
   if (LIVE && cap && t - cap.t > 12) cap = null;
   const idle = LIVE
     ? (live.simple
-      ? (playing ? "Send a person on the right, or click ▲▼ next to any floor to call an elevator." : "Paused. Press Play to let time run again.")
+      ? (playing ? "Pick something on the right: send a person, move furniture or cause some trouble. Or click ▲▼ next to any floor to call an elevator." : "Paused. Press Play to let time run again.")
       : `Live, ${playing ? `running at ${speed}×` : "paused: inputs wait until you press play or +1 s"}. Simulated time only; the EC cannot tell this page from the tests.`)
     : "Press play, or step through the captions.";
   $("captionText").textContent = cap ? cap.text : idle;
@@ -764,7 +812,7 @@ const live = { session: null, next: 0, status: null, queue: [], busy: false, las
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  if (!r.ok) { const e = new Error(j.error || `HTTP ${r.status}`); e.internal = !!j.internal; throw e; }
   return j;
 }
 
@@ -784,9 +832,10 @@ function loadFull(j) {
   live.built = null;
   if (!$("rideFrom").options.length) {
     const opts = trace.floors.map((f) => `<option value="${f.index}">${f.label}</option>`).join("");
-    $("rideFrom").innerHTML = opts; $("rideTo").innerHTML = opts;
+    for (const id of ["rideFrom", "rideTo", "moveFrom", "moveTo"]) $(id).innerHTML = opts;
     $("rideFrom").value = "1"; $("rideTo").value = "12";
-    $("eCabs").innerHTML = `<span>to elevator</span>` + trace.cabs.map((c) => `<button data-pick="${c}" aria-pressed="false">${c}</button>`).join("");
+    $("moveFrom").value = "1"; $("moveTo").value = "9";
+    $("eCab").innerHTML = trace.cabs.map((c) => `<option value="${c}">${c}${c === trace.goods_cab ? " · goods" : ""}</option>`).join("");
   }
   buildStatic(); render();
 }
@@ -812,6 +861,10 @@ async function pump(dt) {
     }
     live.failures = 0;
   } catch (err) {
+    if (err.internal) {
+      live.flash = { text: "Something went wrong: " + err.message, until: performance.now() + 30000, warn: true };
+      render(); return;
+    }
     live.failures++;
     if (live.failures === 1 || live.failures % 40 === 0) flash(`No answer from the live server (${err.message}). Is "python3 -m ui.live" still running?`);
     render();
@@ -898,6 +951,9 @@ function setMode(simple) {
   $("modeSimple").setAttribute("aria-pressed", String(simple));
   $("modeAdvanced").setAttribute("aria-pressed", String(!simple));
   store.set("live.mode", simple ? "simple" : "advanced");
+  // The elevator cards sit next to the building in the simple view.
+  if (simple) $("cardsHome").appendChild($("cards"));
+  else $("alerts").before($("cards"));
   live.built = null; lastLogKey = "";
   if (trace) { buildStatic(); render(); }
 }
@@ -908,24 +964,57 @@ function label(id, on, onHtml, offHtml) {
   if (b._html !== html) { b.innerHTML = html; b._html = html; }
 }
 
+const btn = (title, sub) => `<b>${title}</b><small>${sub}</small>`;
+
+// Plain words for why a cab is out of service, or "" when nothing at the
+// cab itself needs fixing (fire, power cut, system off).
+const FAULT_WORDS = { EQUIPMENT_FAULT: "broken down", DOOR_FAULT: "door jammed",
+  STOPPING_FAULT: "did not stop properly", OVERRUN: "went past its floor", EMERGENCY_STOP: "emergency stop" };
+function troubleAt(cs) {
+  if (cs.estop) return "emergency stop pulled";
+  if (cs.fault) return FAULT_WORDS[cs.fault] || cs.fault.toLowerCase().replace(/_/g, " ");
+  if (cs.invalid.length) return "a sensor stopped reporting";
+  return "";
+}
+function outReason(cs, st) {
+  const t = troubleAt(cs);
+  if (t) return t;
+  if (st.fire_alarm || st.fire_override) return "fire alarm";
+  if (!st.on) return "system is off";
+  if (!st.main_power) return "power cut";
+  if (cs.mode !== "AUTO") return `key in ${cs.mode}`;
+  return "waiting for a staff reset";
+}
+
 function renderEasy() {
   const st = live.status; if (!st) return;
   const c = live.sel, cs = st.cabs[c];
-  const people = st.people || [];
-  const html = people.length ? people.slice().reverse().map((p) =>
-    `<li class="${p.ok === true ? "ok" : p.ok === false ? "bad" : ""}"><b>${escapeHtml(p.from)} → ${escapeHtml(p.to)}</b><span>${p.ok === true ? "✓ " : p.ok === false ? "✗ " : ""}${escapeHtml(p.text)}</span></li>`).join("")
-    : `<li class="none">Nobody is travelling. Pick two floors and press Send.</li>`;
+  const items = st.people || [];
+  const html = items.length ? items.slice().reverse().map((p) =>
+    `<li class="${p.ok === true ? "ok" : p.ok === false ? "bad" : ""}"><b>${p.kind === "goods" ? "📦" : "🧍"} ${escapeHtml(p.from)} → ${escapeHtml(p.to)}</b><span>${p.ok === true ? "✓ " : p.ok === false ? "✗ " : ""}${escapeHtml(p.text)}</span></li>`).join("")
+    : `<li class="none">Nothing yet. Send a person or move some furniture.</li>`;
   if ($("people")._html !== html) { $("people").innerHTML = html; $("people")._html = html; }
+
   const fireOn = st.fire_alarm || st.fire_override;
-  label("eFire", fireOn, "<b>✅ The fire is over</b><small>clear the alarm, staff reset</small>", "<b>🔥 Fire alarm</b><small>all elevators go to floor 1</small>");
-  label("ePower", !st.main_power, "<b>🔌 Power is back</b><small>elevators carry on</small>", "<b>⚡ Power cut</b><small>elevators stop at the next floor</small>");
-  label("eSystem", !st.on, "<b>🔑 Turn the system on</b><small>start normal service</small>", "<b>🔑 Turn the system off</b><small>elevators park, nobody shut in</small>");
-  document.querySelectorAll("#eCabs [data-pick]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.pick === c)));
-  if (cs) {
-    label("eStop", cs.estop, `<b>🛑 Release the stop</b><small>elevator ${c} still needs “Fix it”</small>`, `<b>🛑 Emergency stop</b><small>someone pulls it in elevator ${c}</small>`);
-    label("eBreak", !!cs.fault, `<b>💥 Broken down</b><small>elevator ${c}: press “Fix it”</small>`, `<b>💥 Break down</b><small>elevator ${c} stops where it is</small>`);
-    label("eDoor", cs.doorway === "OBSTRUCTED", `<b>🚪 Unblock the door</b><small>elevator ${c}</small>`, `<b>🚪 Block the door</b><small>a suitcase in elevator ${c}'s door</small>`);
-  }
+  label("eFire", fireOn, btn("✅ The fire is over", "clear the alarm; staff reset"), btn("🔥 Fire alarm", "every elevator goes to floor 1"));
+  label("ePower", !st.main_power, btn("🔌 Power is back", "elevators carry on"), btn("⚡ Power cut", "elevators stop at the next floor"));
+  label("eSystem", !st.on, btn("🔑 Turn the system on", "normal service starts"), btn("🔑 Turn the system off", "elevators park; nobody shut in"));
+
+  if (document.activeElement !== $("eCab")) $("eCab").value = String(c);
+  if (!cs) return;
+  const n = `elevator ${c}`;
+  label("eStop", cs.estop, btn("🛑 Release the stop", `${n} still needs “Fix it”`), btn("🛑 Emergency stop", `${n} stops at once`));
+  const broken = cs.fault && cs.fault !== "DOOR_FAULT";
+  label("eBreak", !!broken, btn("💥 Broken down", "press “Fix it”"), btn("💥 Break down", `${n} stops where it is`));
+  label("eJam", cs.fault === "DOOR_FAULT", btn("🚪 Door jammed", "press “Fix it”"), btn("🚪 Jam the door", "it can't open or close"));
+  label("eDoor", cs.doorway === "OBSTRUCTED", btn("🧳 Clear the doorway", "the door closes again"), btn("🧳 Block the doorway", "a suitcase in the door"));
+  const fixHtml = btn(`🔧 Fix ${n}`, "a technician repairs it and staff reset it");
+  if ($("eFix")._html !== fixHtml) { $("eFix").innerHTML = fixHtml; $("eFix")._html = fixHtml; }
+}
+
+function fixCab(c) {
+  send({ do: "fix", cab: c });
+  explain(`A technician repairs elevator ${c}, clears its doorway and emergency stop, and a staff member resets it with their key and card. If its key was left in HOLD or SERVICE, it goes back to AUTO. It is back in service a moment later.`);
 }
 
 function initEasy() {
@@ -943,9 +1032,19 @@ function initEasy() {
       let to = Math.floor(Math.random() * n); if (to === from) to = (to + 7) % n;
       send({ do: "ride", from, to, card: true });
     }
-    explain("Five people appear on random floors and call the elevators. Watch which elevator the controller sends to each one: always the nearest one that can take them.");
+    explain("Five people appear on random floors and call an elevator. Watch which elevator each one gets: the nearest one that can take them.");
   });
-  $("eCabs").addEventListener("click", (ev) => { const b = ev.target.closest("[data-pick]"); if (b) selectCab(+b.dataset.pick); });
+  $("moveGo").addEventListener("click", () => {
+    const from = +$("moveFrom").value, to = +$("moveTo").value;
+    if (from === to) { flash("Pick two different floors."); render(); return; }
+    send({ do: "move", from, to });
+    explain(`Moving furniture from floor ${fl(from)} to floor ${fl(to)}. Staff turn elevator 5's key to HOLD. It ignores every call, goes straight to ${fl(from)}, waits with its doors open while the furniture is loaded, then goes non-stop to ${fl(to)}. Afterwards the key goes back to AUTO.`);
+  });
+  $("eCab").addEventListener("change", (ev) => selectCab(+ev.target.value));
+  $("eRestart").addEventListener("click", async () => {
+    try { loadFull(await api("/api/reset", {})); explain("A fresh building: every elevator in service, nobody travelling."); }
+    catch (err) { flash(err.message); render(); }
+  });
   $("eFire").addEventListener("click", () => {
     const st = live.status;
     if (st.fire_alarm || st.fire_override) {
@@ -953,13 +1052,13 @@ function initEasy() {
       explain("The fire is over. A staff member resets the building with their key and card, and the elevators go back to normal service. Without that reset nothing would move again, on purpose.");
     } else {
       send({ do: "fire", active: true });
-      explain("Fire alarm! Every call is cancelled and every working elevator goes straight down to floor 1, opens its doors and waits there for the firefighters. A broken elevator cannot, and shows FIRE RECALL BLOCKED.");
+      explain("Fire alarm! Every call is cancelled, and every working elevator goes straight down to floor 1, opens its doors and waits there for the firefighters. A broken elevator can't, and shows FIRE RECALL BLOCKED.");
     }
   });
   $("ePower").addEventListener("click", () => {
     if (live.status.main_power) {
       send({ do: "power", event: "MAIN_POWER_LOST" });
-      explain("Power cut. Moving elevators carry on to the next floor and stop; nobody can call an elevator. (Rescuing people on backup power is left out of this project on purpose.)");
+      explain("Power cut. Moving elevators carry on to the next floor and stop, and nobody can call an elevator. (Rescuing people on backup power is left out of this project on purpose.)");
     } else {
       send({ do: "power", event: "MAIN_POWER_RESTORED" });
       explain("The power is back. Waiting calls go to the nearest elevator again.");
@@ -968,37 +1067,43 @@ function initEasy() {
   $("eSystem").addEventListener("click", () => {
     const on = live.status.on;
     send({ do: "power_key", on: !on });
-    explain(on ? "A staff member turns the system off. Every call is cancelled, moving elevators stop at their next stop and open to let people out, then everything parks."
+    explain(on ? "A staff member turns the system off. Every call is cancelled, and moving elevators stop at their next stop and open to let people out. Then everything parks."
                : "The system is on again and starts normal service. Nothing from before it was turned off comes back.");
   });
   $("eStop").addEventListener("click", () => {
     const c = live.sel, cs = live.status.cabs[c];
     send({ do: "estop", cab: c, active: !cs.estop });
-    explain(cs.estop ? `The emergency stop in elevator ${c} is released, but the elevator stays out of service until someone checks it: press “Fix it”.`
-                     : `Someone pulled the emergency stop in elevator ${c}. It stops at once and goes out of service, and anyone waiting for it is given another elevator.`);
+    explain(cs.estop ? `The emergency stop in elevator ${c} is released, but the elevator stays out of service until someone checks it: press “Fix elevator ${c}”.`
+                     : `Someone pulled the emergency stop in elevator ${c}. It stops at once and goes out of service, and anyone waiting for it gets another elevator.`);
   });
   $("eBreak").addEventListener("click", () => {
     const c = live.sel, cs = live.status.cabs[c];
-    if (cs.fault) { explain(`Elevator ${c} is already broken. Press “Fix it”.`); return; }
+    if (cs.fault) { explain(`Elevator ${c} is already out of order. Press “Fix elevator ${c}”.`); return; }
     send({ do: "fault", cab: c, kind: "EQUIPMENT_FAULT" });
-    explain(`Elevator ${c} broke down. It stops where it is, even between floors; people inside are told to press the alarm button, and the staff get an alert. Its waiting calls go to other elevators.`);
+    explain(`Elevator ${c} broke down. It stops where it is, even between floors. People inside are told to press the alarm button, and the staff get an alert. Its waiting calls go to other elevators.`);
+  });
+  $("eJam").addEventListener("click", () => {
+    const c = live.sel, cs = live.status.cabs[c];
+    if (cs.fault) { explain(`Elevator ${c} is already out of order. Press “Fix elevator ${c}”.`); return; }
+    send({ do: "fault", cab: c, kind: "DOOR_FAULT" });
+    explain(`The door of elevator ${c} is jammed: it can't open or close properly. The elevator stays where it is and goes out of service until a technician fixes it, and its waiting calls go to other elevators. That is different from a blocked doorway, which only makes the door reopen.`);
   });
   $("eDoor").addEventListener("click", () => {
     const c = live.sel, cs = live.status.cabs[c], blocked = cs.doorway === "OBSTRUCTED";
     send({ do: "doorway", cab: c, obstructed: !blocked });
-    explain(blocked ? `The door of elevator ${c} is clear again and closes normally.`
-                    : `Something is in elevator ${c}'s doorway. Closing doors reopen at once; after 20 seconds it beeps, asks to clear the doorway and closes slowly.`);
+    explain(blocked ? `The doorway of elevator ${c} is clear again, and the door closes normally.`
+                    : `Something is in elevator ${c}'s doorway. A closing door reopens at once. After 20 seconds the elevator beeps, asks for the doorway to be cleared and closes slowly. The elevator stays in service. It only works while the door is open, so call the elevator first.`);
   });
-  $("eFix").addEventListener("click", () => {
-    const c = live.sel;
-    send({ do: "fix", cab: c });
-    explain(`A technician repairs elevator ${c} and a staff member resets it with their key and card. It goes back into service.`);
+  $("eFix").addEventListener("click", () => fixCab(live.sel));
+  $("cards").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-fix]");
+    if (b) { ev.stopPropagation(); selectCab(+b.dataset.fix); fixCab(+b.dataset.fix); }
   });
   document.body.addEventListener("click", (ev) => {
     const b = ev.target.closest("button.lamp");
     if (b && live.simple) {
       const a = JSON.parse(b.dataset.hold);
-      explain(`You pressed ${a.dir === "UP" ? "▲ UP" : "▼ DOWN"} on floor ${fl(a.floor)}. The controller sends the nearest elevator that can take you; its number appears next to the floor. Nobody gets in, so it just opens and leaves.`);
+      explain(`You pressed ${a.dir === "UP" ? "▲ UP" : "▼ DOWN"} on floor ${fl(a.floor)}. The controller sends the nearest elevator that can take you, and its number appears next to the floor. Nobody gets in, so it just opens and leaves.`);
     }
   });
 }

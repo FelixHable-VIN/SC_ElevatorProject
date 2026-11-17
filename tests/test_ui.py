@@ -10,7 +10,9 @@ change to ``cab.py``, ``dispatcher.py``, ``safety.py`` or ``access.py``
 breaks the passenger journey, these tests fail before the demo does.
 """
 
+import contextlib
 import http.client
+import io
 import json
 import pathlib
 import re
@@ -438,6 +440,82 @@ class SimpleConsoleTest(unittest.TestCase):
         self.step(0.0, {"do": "fire_over"})
         self.run_until(lambda: not self.status()["fire_override"], limit=10)
         self.assertFalse(self.status()["fire_alarm"])
+
+    def test_uc_04_furniture_moves_in_the_goods_cab_in_hold(self):
+        reply = self.step(0.0, {"do": "move", "from": 9, "to": 17})
+        self.assertEqual(reply["errors"], [])
+        system = self.console.session.system
+        self.step(1.0)
+        self.assertIs(system.cabs[5].mode, OperatingMode.HOLD)
+        self.assertEqual(self.person()["kind"], "goods")
+        self.run_until(lambda: self.person()["state"] == "done")
+        self.assertTrue(self.person()["ok"], self.person()["text"])
+        self.assertEqual(system.cabs[5].floor, 17)
+        self.assertIs(system.cabs[5].mode, OperatingMode.AUTO)
+        self.assertEqual(self.status()["cabs"]["5"]["load"], 0.0)
+
+    def test_dec_02_the_goods_cab_never_takes_a_landing_call(self):
+        self.step(0.0, {"do": "ride", "from": 0, "to": 6})      # cab 5 waits at B1
+        self.run_until(lambda: self.person()["state"] == "done")
+        self.assertNotEqual(self.person()["cab"], 5)
+
+    def test_one_furniture_move_at_a_time(self):
+        self.step(0.0, {"do": "move", "from": 2, "to": 3})
+        reply = self.step(0.0, {"do": "move", "from": 4, "to": 5})
+        self.assertEqual(len(reply["errors"]), 1)
+
+    def test_f_flt_02_a_jammed_door_stays_out_of_service_until_fixed(self):
+        self.step(0.0, {"do": "fault", "cab": 3, "kind": "DOOR_FAULT"})
+        for _ in range(6):
+            self.step(5.0)
+        self.assertFalse(self.status()["cabs"]["3"]["available"])
+        self.step(0.0, {"do": "fix", "cab": 3})
+        self.run_until(lambda: self.status()["cabs"]["3"]["available"], limit=10)
+
+    def test_fix_turns_a_key_left_in_hold_back_to_auto(self):
+        self.step(0.0, {"do": "mode", "cab": 2, "mode": "HOLD"})
+        self.step(2.0)
+        self.step(0.0, {"do": "fix", "cab": 2})
+        self.step(2.0)
+        self.assertIs(self.console.session.system.cabs[2].mode, OperatingMode.AUTO)
+
+    def test_blocking_and_clearing_the_doorway_never_strands_a_cab(self):
+        """Reported from the GUI; not reproducible, kept as a guard."""
+        self.step(0.0, {"do": "hall", "floor": 1, "dir": "UP", "pressed": True},
+                  {"do": "hall", "floor": 1, "dir": "UP", "pressed": False})
+        blocked = False
+        for _ in range(40):
+            blocked = not blocked
+            self.step(0.25, {"do": "doorway", "cab": 1, "obstructed": blocked})
+        self.step(0.0, {"do": "doorway", "cab": 1, "obstructed": False})
+        for _ in range(12):
+            self.step(5.0)
+        self.assertTrue(self.status()["cabs"]["1"]["available"])
+        self.assertEqual(self.status()["cabs"]["1"]["door"], "CLOSED")
+
+    def test_an_internal_error_is_answered_not_dropped(self):
+        def broken(session, action):
+            raise RuntimeError("boom")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.console, "<p>page</p>"))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        ACTIONS["broken"] = broken
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+            body = json.dumps({"session": self.session, "since": self.next, "dt": 0,
+                               "actions": [{"do": "broken"}]})
+            with contextlib.redirect_stderr(io.StringIO()):
+                conn.request("POST", "/api/step", body, {"Content-Type": "application/json"})
+                response = conn.getresponse()
+                reply = json.loads(response.read())
+            conn.close()
+            self.assertEqual(response.status, 500)
+            self.assertTrue(reply["internal"])
+            self.assertIn("RuntimeError", reply["error"])
+        finally:
+            del ACTIONS["broken"]
+            server.shutdown()
+            server.server_close()
 
     def test_a_passenger_notices_a_fire_and_takes_the_stairs(self):
         self.step(0.0, {"do": "ride", "from": 18, "to": 3})
