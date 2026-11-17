@@ -79,6 +79,7 @@ Group 1.
 python3 -m unittest discover -s tests -t .      # run all tests
 python3 -m unittest tests.test_simulator -v     # one module, verbose
 python3 demo.py                                 # printed example trace
+python3 -m ui.wear_run                          # wear balancing evidence (N-WEAR)
 ```
 
 The text view is a debugging aid, never a component of the EC. It reads

@@ -785,3 +785,86 @@ rightly expect the reassignment within the same call. Verified by
 `test_f_dsp_04_cabs_returning_in_one_input_are_compared_together`,
 `test_decision_q43_holding_still_reassigns_a_lost_cabs_requests` and
 `test_f_dsp_04_power_restored_waiting_request_goes_to_nearest_cab`.
+
+---
+
+# Wear balancing — the new NFR (N-WEAR-01 … N-WEAR-04, F-DSP-31/32)
+
+Not in the Group 1 SRS. The note we received, the IDs we gave it and the
+evidence are in `docs/nfr-wear-balancing.md`. These items are questions
+to whoever owns the note, not to Group 1. Every decision is in the code
+and verified by the test named next to it in `tests/test_wear.py`.
+
+## 44. "All units" includes the goods cab, which cannot be balanced
+
+The note limits the spread between "all units". DEC-02 keeps the goods
+cab (cab 5) outside group dispatching, so the dispatcher never chooses
+it and has nothing with which to steer its distance. In our simulations
+it travelled 0 floors, so any spread that includes it would be 100 %.
+
+*Our decision:* every cab is counted and logged, but the spread is taken
+over the four passenger cabs only. Verified by
+`test_decision_q44_the_goods_cab_is_counted_but_not_in_the_spread`.
+
+## 45. What "2 %" is measured against, and when
+
+The note gives no denominator (the maximum, the mean, the minimum), does
+not say whether the spread is checked continuously or once a month, and
+does not say whether "a month" means the floors of that month alone or
+the counters since the last reset. Read literally, the two limits also
+overlap: if the cumulative counters are within 2 % at every month end,
+they are within 2 % at the end of month 6 as well, so the 5 % limit
+never binds.
+
+*Our decision:* spread = (maximum − minimum) / maximum of the cumulative
+counters since the last reset. It is recorded at every month end
+(`WEAR_MONTH_END`, checked against 2 %) and at the period end
+(`WEAR_COUNTERS_RESET`, checked against 5 %). We read the 5 % as a hard
+ceiling and the 2 % as the target the controller steers to. Verified by
+`test_decision_q45_spread_is_relative_to_the_busiest_cab`,
+`test_n_wear_02_each_month_end_is_recorded_with_counters_and_spread` and
+`test_n_wear_03_the_period_end_records_the_six_month_spread`.
+
+## 46. Which travel counts
+
+The dispatcher steers only hall calls. A cab also moves for Floor Stop
+Requests, in SERVICE mode, on a fire recall and when it parks at Turn
+OFF. The note does not say whether those floors count.
+
+*Our decision:* every floor counts, whatever the cab was doing, because
+the machine wears the same way. The dispatcher compensates through the
+hall calls it does control. Verified by
+`test_n_wear_01_the_controller_counts_every_floor_a_cab_travels`.
+
+## 47. "Trip counter" against distance
+
+The limits are stated in distance ("e.g., number of floors"), but the
+reset applies to a "trip counter". Trips (departures, door cycles) and
+floors are different measures of wear.
+
+*Our decision:* the counter counts floors. Trips are not counted. If door
+cycles matter as well, that is a second counter and a second limit, not
+this one. Verified by `test_n_wear_01_each_floor_report_adds_the_floors_moved`.
+
+## 48. The note's hierarchy, as written, breaks the limit and three Vital requirements
+
+The note switches to the balance logic once the spread reaches 2 %. At
+that moment the limit is already broken. Right after a reset every
+counter is near zero, so the first trip makes the spread 100 % and the
+balance logic would run for days. Ranking the balance logic above
+distance also overrides F-DSP-04 and F-DSP-05 (Vital), and every tie
+goes to the lowest cab ID under F-DSP-06 (Vital), which is the main
+cause of the imbalance.
+
+*Our decision:* the hierarchy is kept, with three changes. (1) The
+lowest cab ID is preceded by the counter as tie-break (F-DSP-31), which
+removes most of the drift at no cost in waiting time. (2) The balance
+logic switches on at 1.5 % and off at 1.0 %, never before the busiest
+cab has travelled 200 floors (F-DSP-32). (3) While it is on, it may
+choose a cab at most 4 floors farther than the nearest. Eligibility is
+never relaxed and wear never delays an assignment. F-DSP-04 and F-DSP-05
+are broken only while balancing is on and only within that bound;
+`WEAR_BALANCING_ENABLED = False` restores the SRS rule. Verified by
+`test_decision_q48_no_balancing_before_the_minimum_floors`,
+`test_decision_q48_trigger_at_or_above_the_limit_is_a_configuration_error`
+and the `test_f_dsp_31_*` and `test_f_dsp_32_*` tests.

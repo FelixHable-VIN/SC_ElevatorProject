@@ -247,6 +247,27 @@ F-ACC-09's acceptance criterion is unchanged: a staff reload of a table
 that revokes a card takes effect at once. Agreed with WP-6 on 14 Nov.
 Verified by the `test_decision_q20e_*` tests in `tests/test_access.py`.
 
+### Beyond the SRS
+
+**D-26 · Wear balancing as a hierarchy on top of the dispatching rule**
+A new NFR asks that the floors accumulated by the cabs stay within 2 % of
+each other each month and 5 % over six months, with the counter reset
+every six months (`docs/nfr-wear-balancing.md`). The SRS rule alone
+misses it: in seeded two-day runs the spread was 29.75 % (traffic via the
+lobby) and 4.14 % (Table 3.7 normal profile), mostly because F-DSP-06
+gives every tie to cab 1. New module `ec/wear.py` counts floors from the
+Floor Sensor reports; the controller routes them and hands the counters
+to the dispatcher. `select_cab` now breaks the last tie by the counter
+before the cab ID (F-DSP-31). When the spread reaches 1.5 % it switches
+to the least-travelled eligible cab within 4 extra floors until the
+spread is back at 1.0 % (F-DSP-32). Result: 0.36 % and 0.25 %, with the
+average wait up by 0.1 s and 0.4 s. Rejected: the note's literal rule
+(switch at 2 %, least-worn cab anywhere). It starts correcting only
+after the limit is broken and cost 17 % in average wait in our
+prototype. F-DSP-04 to F-DSP-06 are knowingly changed; the switch
+`WEAR_BALANCING_ENABLED` restores them. Questions 44 to 48; tests in
+`tests/test_wear.py`.
+
 ### Process
 
 **D-15 · Tests are named after the acceptance criterion they verify**

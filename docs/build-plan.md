@@ -84,6 +84,7 @@ The clock sits underneath all of it: the simulator schedules every sensor report
 | conditions.py | Overriding conditions, fire recall       | F-EM, F-FIR, F-OVL   | done   |
 | eventlog.py   | Append-only log, staff alerts            | N-SEC-04/05          | review |
 | controller.py | Event routing, modes, precedence         | F-SYS, F-MOD         | review |
+| wear.py       | Floors per cab, wear balancing (new NFR) | N-WEAR, F-DSP-31/32  | review |
 
 04
 
