@@ -217,6 +217,34 @@ body.live:not(.simple) .simple-only { display: none !important; }
 .people li.ok { background: var(--ok-bg); color: var(--ok); }
 .people li.bad { background: var(--bad-bg); color: var(--bad); }
 .people .none { color: var(--text-3); font-size: 12.5px; background: none; display: block; padding: 0; }
+.wearbars { display: flex; flex-direction: column; gap: 4px; }
+.wearbars .wb { display: grid; grid-template-columns: 74px 1fr 56px; gap: 8px; align-items: center; font-size: 12px; }
+.wearbars .bar { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; }
+.wearbars .bar i { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
+.wearbars .wb.most .bar i { background: var(--warn); }
+.wearbars .wb.least .bar i { background: var(--ok); }
+.wearbars .n { font-family: var(--mono); text-align: right; }
+.wearbars .wbhead { font-size: 11.5px; color: var(--text-3); }
+.gauge { position: relative; height: 12px; border-radius: 6px; background: var(--panel-2); overflow: hidden; }
+.gauge .fill { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
+.gauge.warn .fill { background: var(--warn); }
+.gauge.bad .fill { background: var(--bad); }
+.gauge i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text-3); }
+.gauge i.lim { background: var(--bad); }
+.gaugekey { position: relative; height: 14px; font-size: 10.5px; color: var(--text-3); margin-top: -6px; }
+.gaugekey span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.gaugekey span:first-child { transform: none; }
+.wearmode { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; background: var(--panel-2); }
+.wearmode.on { background: var(--accent-bg); color: var(--accent); }
+.weartry { font-size: 12.5px; color: var(--text-2); }
+.weartry:empty { display: none; }
+.decisions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.decisions li { font-size: 12px; padding: 5px 8px; border-radius: 7px; background: var(--panel-2); }
+.decisions li b { font-family: var(--mono); }
+.decisions li .rule { float: right; font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
+.decisions li.F-DSP-32 { background: var(--accent-bg); }
+.decisions li.F-DSP-31 { background: var(--ok-bg); }
+.card .wear { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
 body.live.simple .main { grid-template-columns: auto minmax(200px, 1fr) 360px; }
 body.live.simple .head, body.live.simple .floor { grid-template-columns: 28px 62px repeat(var(--cabs), 54px); }
 body.live.simple .cabs-layer { left: 90px; grid-template-columns: repeat(var(--cabs), 54px); }
@@ -335,6 +363,23 @@ body.live.simple .card .fixit { margin-top: 6px; width: 100%; background: var(--
               <button class="big" id="eSystem"></button>
               <button class="big" id="eRestart"><b>↺ Start over</b><small>a fresh, empty building</small></button>
             </div>
+          </div>
+        </details>
+        <details class="panel acc" name="easy" id="accWear">
+          <summary><span class="ico">⚖️</span><span class="ttl"><b>Wear balancing</b><small id="wearSum">floors travelled per elevator</small></span></summary>
+          <div class="body">
+            <p class="hint">New requirement: elevators 1–4 should wear out evenly. The floors each one travels may differ by at most 2 % a month. When they drift apart, the dispatcher sends the least-worn elevator, even if it is up to 4 floors farther away.</p>
+            <div class="wearbars" id="wearBars"></div>
+            <div class="gauge" id="wearGauge" aria-hidden="true"><div class="fill"></div><i class="rel"></i><i class="trg"></i><i class="lim"></i></div>
+            <div class="gaugekey"><span>0 %</span><span>off 1 %</span><span>on 1.5 %</span><span>limit 2 %</span></div>
+            <div class="wearmode" id="wearMode"></div>
+            <div class="weartry" id="wearTry"></div>
+            <ol class="decisions" id="wearDecisions"></ol>
+            <div class="row">
+              <label>Start with <select id="wearPreset"><option value="uneven">uneven wear (3 weeks in)</option><option value="new">a new wear period</option></select></label>
+              <label class="check"><input type="checkbox" id="wearOn" checked> balancing on</label>
+            </div>
+            <div class="row"><button class="go" id="wearRestart">Start over like this</button></div>
           </div>
         </details>
         <section class="panel activity" aria-label="What is happening">
@@ -707,7 +752,8 @@ function render() {
       const fix = out && troubleAt(cs) ? `<button class="fixit" data-fix="${c}">🔧 Fix elevator ${c}</button>` : "";
       cards.push([c, `<div class="top"><span class="name">elevator ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
         <div class="disp">floor ${escapeHtml(where)}</div>
-        <div class="meta">${out ? `<span style="color:var(--bad)">${escapeHtml(doing)}</span>` : doing} · ${inside}${blocked}</div>${msg}${fix}`]);
+        <div class="meta">${out ? `<span style="color:var(--bad)">${escapeHtml(doing)}</span>` : doing} · ${inside}${blocked}</div>
+        <div class="wear">⚖ ${st.wear ? st.wear.floors[c].toLocaleString("en") : 0} floors travelled${c === trace.goods_cab ? " (not balanced)" : ""}</div>${msg}${fix}`]);
       continue;
     }
     cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
@@ -727,6 +773,7 @@ function render() {
   if (sys.fire) pills.push(`<span class="pill bad">FIRE ALARM</span>`);
   else if (sys.override) pills.push(`<span class="pill bad">fire override · staff reset needed</span>`);
   if (!sys.power) pills.push(`<span class="pill bad">main power lost</span>`);
+  if (st && st.wear && st.wear.balancing) pills.push(`<span class="pill" title="F-DSP-32: spread ${(100 * st.wear.spread).toFixed(2)} %">wear balancing ON</span>`);
   const pillHtml = pills.join(" ");
   if ($("statepills").innerHTML !== pillHtml) $("statepills").innerHTML = pillHtml;
 
@@ -825,7 +872,8 @@ function loadFull(j) {
   if (j.scenarios && !live.scenarios.length) {
     live.scenarios = j.scenarios;
     $("startFrom").innerHTML = `<option value="">Empty building</option>` +
-      j.scenarios.map((x) => `<option value="${x.key}">after: ${escapeHtml(x.title)} (${escapeHtml(x.covers)})</option>`).join("");
+      j.scenarios.map((x) => `<option value="${x.key}">after: ${escapeHtml(x.title)} (${escapeHtml(x.covers)})</option>`).join("") +
+      `<option value="wear:on">uneven wear, balancing on (F-DSP-32)</option><option value="wear:off">uneven wear, balancing off (SRS rule)</option>`;
   }
   trace = j.trace; t = trace.duration;
   model = buildModel(trace); cleanDoors(model);
@@ -1000,6 +1048,7 @@ function renderEasy() {
   label("ePower", !st.main_power, btn("🔌 Power is back", "elevators carry on"), btn("⚡ Power cut", "elevators stop at the next floor"));
   label("eSystem", !st.on, btn("🔑 Turn the system on", "normal service starts"), btn("🔑 Turn the system off", "elevators park; nobody shut in"));
 
+  renderWear(st.wear);
   if (document.activeElement !== $("eCab")) $("eCab").value = String(c);
   if (!cs) return;
   const n = `elevator ${c}`;
@@ -1010,6 +1059,47 @@ function renderEasy() {
   label("eDoor", cs.doorway === "OBSTRUCTED", btn("🧳 Clear the doorway", "the door closes again"), btn("🧳 Block the doorway", "a suitcase in the door"));
   const fixHtml = btn(`🔧 Fix ${n}`, "a technician repairs it and staff reset it");
   if ($("eFix")._html !== fixHtml) { $("eFix").innerHTML = fixHtml; $("eFix")._html = fixHtml; }
+}
+
+const pct = (x) => (100 * x).toFixed(2) + " %";
+function setHtml(id, html) { const el = $(id); if (el._html !== html) { el.innerHTML = html; el._html = html; } }
+
+function renderWear(w) {
+  if (!w) return;
+  const cabs = w.passenger_cabs, n = cabs.map((c) => w.floors[c]);
+  const max = Math.max(...n), min = Math.min(...n);
+  // Bars show how far each elevator is ahead of the least travelled: the
+  // totals differ by a few per cent, so full-length bars would all look equal.
+  setHtml("wearBars", `<div class="wbhead">floors ahead of the least-travelled elevator</div>` + cabs.map((c) => {
+    const v = w.floors[c], ahead = v - min;
+    const cls = max > min && v === max ? "most" : max > min && v === min ? "least" : "";
+    return `<div class="wb ${cls}" title="${v.toLocaleString("en")} floors this period"><span>elevator ${c}</span><span class="bar"><i style="width:${max > min ? (100 * ahead / (max - min)).toFixed(1) : 0}%"></i></span><span class="n">${ahead ? "+" + ahead.toLocaleString("en") : "least"}</span></div>`;
+  }).join(""));
+  const scale = 0.025;                                   // the gauge shows 0 to 2.5 %
+  const g = $("wearGauge");
+  g.querySelector(".fill").style.width = Math.min(100, 100 * w.spread / scale) + "%";
+  g.querySelector(".rel").style.left = (100 * w.release / scale) + "%";
+  g.querySelector(".trg").style.left = (100 * w.trigger / scale) + "%";
+  g.querySelector(".lim").style.left = (100 * w.limit / scale) + "%";
+  g.classList.toggle("bad", w.spread > w.limit);
+  g.classList.toggle("warn", w.spread <= w.limit && w.spread >= w.trigger);
+  const key = g.nextElementSibling.children;
+  key[1].style.left = (100 * w.release / scale) + "%"; key[2].style.left = (100 * w.trigger / scale) + "%"; key[3].style.left = (100 * w.limit / scale) + "%";
+
+  let mode, on = false;
+  if (!w.enabled) mode = "Balancing is <b>switched off</b>: the SRS rule only. The nearest elevator gets each call, and ties go to the lowest number (F-DSP-04 to F-DSP-06).";
+  else if (w.balancing) { on = true; mode = `Balancing is <b>on</b> (spread ${pct(w.spread)}): each call goes to the least-travelled elevator at most ${w.detour} floors farther than the nearest (F-DSP-32). It switches off at ${pct(w.release)}.`; }
+  else if (max < w.min_floors) mode = `Balancing is <b>off</b> until the busiest elevator has travelled ${w.min_floors} floors; before that one trip swings the percentage too much. Ties already go to the least-travelled elevator (F-DSP-31).`;
+  else if (w.spread >= w.trigger) mode = `The spread is ${pct(w.spread)}, so balancing <b>switches on at the next call</b> (F-DSP-32).`;
+  else mode = `Balancing is <b>off</b> (spread ${pct(w.spread)}, switches on at ${pct(w.trigger)}). The nearest elevator gets each call, and ties go to the least travelled (F-DSP-31).`;
+  $("wearMode").classList.toggle("on", on); setHtml("wearMode", mode);
+  setHtml("wearSum", !w.enabled ? "switched off · SRS rule only" : `spread ${pct(w.spread)} · balancing ${w.balancing ? "on" : "off"}`);
+  setHtml("wearTry", w.preset === "uneven" && !w.decisions.length
+    ? "Try it: press <b>▲ on floor 2</b>. Elevator 1 is nearest, but elevator 2 has travelled less. Then press <b>▼ on floor 16</b>: elevators 3 and 4 are equally near, a tie."
+    : "");
+  setHtml("wearDecisions", w.decisions.length
+    ? w.decisions.slice().reverse().map((d) => `<li class="${d.rule}"><span class="rule">${d.rule}</span><b>${escapeHtml(d.call)} → ${d.cab}</b><br>${escapeHtml(d.text)}</li>`).join("")
+    : `<li style="background:none;padding:0;color:var(--text-3)">Each call's choice will be explained here.</li>`);
 }
 
 function fixCab(c) {
@@ -1032,7 +1122,7 @@ function initEasy() {
       let to = Math.floor(Math.random() * n); if (to === from) to = (to + 7) % n;
       send({ do: "ride", from, to, card: true });
     }
-    explain("Five people appear on random floors and call an elevator. Watch which elevator each one gets: the nearest one that can take them.");
+    explain("Five people appear on random floors and call an elevator. Watch which elevator each one gets: normally the nearest one that can take them. Wear balancing explains every choice.");
   });
   $("moveGo").addEventListener("click", () => {
     const from = +$("moveFrom").value, to = +$("moveTo").value;
@@ -1041,6 +1131,15 @@ function initEasy() {
     explain(`Moving furniture from floor ${fl(from)} to floor ${fl(to)}. Staff turn elevator 5's key to HOLD. It ignores every call, goes straight to ${fl(from)}, waits with its doors open while the furniture is loaded, then goes non-stop to ${fl(to)}. Afterwards the key goes back to AUTO.`);
   });
   $("eCab").addEventListener("change", (ev) => selectCab(+ev.target.value));
+  $("wearRestart").addEventListener("click", async () => {
+    const wear = $("wearPreset").value, balancing = $("wearOn").checked;
+    try {
+      loadFull(await api("/api/reset", { wear, balancing }));
+      explain(wear === "uneven"
+        ? `A building three weeks into its wear period: elevator 1 has travelled the most, ${balancing ? "so balancing will switch on at the first call" : "but balancing is switched off, so the nearest elevator always wins"}. Call ▲ on floor 2 and watch which elevator comes.`
+        : `A new wear period: every counter starts at zero${balancing ? "" : ", and balancing is switched off"}.`);
+    } catch (err) { flash(err.message); render(); }
+  });
   $("eRestart").addEventListener("click", async () => {
     try { loadFull(await api("/api/reset", {})); explain("A fresh building: every elevator in service, nobody travelling."); }
     catch (err) { flash(err.message); render(); }
@@ -1103,7 +1202,11 @@ function initEasy() {
     const b = ev.target.closest("button.lamp");
     if (b && live.simple) {
       const a = JSON.parse(b.dataset.hold);
-      explain(`You pressed ${a.dir === "UP" ? "▲ UP" : "▼ DOWN"} on floor ${fl(a.floor)}. The controller sends the nearest elevator that can take you, and its number appears next to the floor. Nobody gets in, so it just opens and leaves.`);
+      const w = live.status && live.status.wear;
+      const why = w && w.enabled && (w.balancing || w.spread >= w.trigger)
+        ? "Wear balancing is on, so it may send an elevator a few floors farther that has travelled less (see Wear balancing)."
+        : "Normally that is the nearest one that can take you.";
+      explain(`You pressed ${a.dir === "UP" ? "▲ UP" : "▼ DOWN"} on floor ${fl(a.floor)}. The controller picks one elevator for this call, and its number appears next to the floor. ${why} Nobody gets in, so it just opens and leaves.`);
     }
   });
 }
@@ -1151,7 +1254,9 @@ function initLive() {
   $("powerKey").addEventListener("click", () => send({ do: "power_key", on: !live.status.on }));
   $("fireAlarm").addEventListener("click", () => send({ do: "fire", active: !live.status.fire_alarm }));
   $("resetBuilding").addEventListener("click", async () => {
-    try { loadFull(await api("/api/reset", { scenario: $("startFrom").value || null })); }
+    const v = $("startFrom").value;
+    const body = v.startsWith("wear:") ? { wear: "uneven", balancing: v === "wear:on" } : { scenario: v || null };
+    try { loadFull(await api("/api/reset", body)); }
     catch (err) { flash(err.message); render(); }
   });
   $("stepLive").addEventListener("click", () => { if (!live.busy) pump(1.0); });

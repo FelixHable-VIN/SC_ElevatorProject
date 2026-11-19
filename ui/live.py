@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from typing import Any, Callable, Dict, List, Optional
 
+from ec.config import Config
 from ec.signals import (
     Direction,
     FaultKind,
@@ -48,10 +49,11 @@ from ec.signals import (
 )
 
 from .build_replay import render_page
-from .demo_system import STAFF_CARD, DemoSystem, credential_table, resident
+from .demo_system import STAFF_CARD, UNEVEN_WEAR, DemoSystem, credential_table, resident
 from .passengers import Passengers
 from .scenarios import BY_KEY, CREDENTIALS, RESIDENT_9, RESIDENT_12, RESIDENT_16, SCENARIOS
 from .trace_export import export_entries, export_header, plain
+from .wear_watch import WearWatch
 
 DEFAULT_PORT = 8765
 
@@ -128,13 +130,20 @@ def _card(value: Any) -> str:
 # one building
 # ======================================================================
 
+#: Floors travelled per cab at the start of a live building (N-WEAR-01).
+WEAR_PRESETS: Dict[str, Optional[Dict[int, int]]] = {"new": None, "uneven": UNEVEN_WEAR}
+
+
 class LiveSession:
     """One running building. Every method is called with the lock held."""
 
     _ids = count(1)
 
-    def __init__(self, scenario: Optional[str] = None) -> None:
+    def __init__(self, scenario: Optional[str] = None, *, wear: str = "new",
+                 balancing: bool = True) -> None:
         self.id = next(self._ids)
+        if wear not in WEAR_PRESETS:
+            raise InputError(f"wear must be one of {', '.join(WEAR_PRESETS)}")
         if scenario:
             chosen = BY_KEY.get(scenario)
             if chosen is None:
@@ -144,16 +153,21 @@ class LiveSession:
                 self.system, "live", f"Live · after “{chosen.title}”", chosen.covers,
                 "The scripted scenario has run to its end; the building is yours now.")
         else:
-            self.system = DemoSystem(START_FLOORS, LIVE_CREDENTIALS)
+            config = Config.load({"STAFF_CREDENTIAL_LIST": (STAFF_CARD,),
+                                  "WEAR_BALANCING_ENABLED": balancing})
+            self.system = DemoSystem(START_FLOORS, LIVE_CREDENTIALS, config,
+                                     wear=WEAR_PRESETS[wear])
             self.header = export_header(
                 self.system, "live", "Live building", "",
                 "A 25-floor tower with five elevators, yours to play with. Nothing here is real time.")
+        self.wear_preset = "new" if scenario else wear
         self.config = self.system.config
         if scenario:
             # The scenario built its own table; give simple-mode passengers
             # their card there too, through the same authorized reload.
             self.system.sim.reload_credential_table(credential_table(LIVE_CREDENTIALS), STAFF_CARD)
         self.people = Passengers(self.system, ANY_FLOOR_CARD)
+        self.wear = WearWatch(self.system)
 
     # --- reading ---------------------------------------------------------
 
@@ -201,6 +215,7 @@ class LiveSession:
             "backup_power": sim.backup_power,
             "cabs": cabs,
             "people": self.people.as_list(),
+            "wear": {**self.wear.status(), "preset": self.wear_preset},
         }
 
     # --- writing ---------------------------------------------------------
@@ -420,8 +435,12 @@ class Console:
         scenario = body.get("scenario")
         if scenario is not None and not isinstance(scenario, str):
             raise InputError("scenario must be a key")
+        wear = body.get("wear", "new")
+        if not isinstance(wear, str):
+            raise InputError("wear must be a preset name")
+        balancing = _bool(body.get("balancing", True), "balancing")
         with self.lock:
-            self.session = LiveSession(scenario or None)
+            self.session = LiveSession(scenario or None, wear=wear, balancing=balancing)
             return self.session.full()
 
     def state(self) -> Dict[str, Any]:

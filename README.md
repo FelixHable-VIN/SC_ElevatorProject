@@ -31,7 +31,7 @@ terminal.
 - The server answers only your own computer, so nobody else on the
   network can drive your building. Everyone runs their own copy.
 - No server at all: `python3 -m ui.build_replay` writes
-  `ui/out/replay.html`, the twelve recorded scenarios, which opens by
+  `ui/out/replay.html`, the thirteen recorded scenarios, which opens by
   double-click.
 
 More detail in [The GUI: live console and replay](#the-gui-live-console-and-replay).
@@ -121,6 +121,13 @@ a time.
   out-of-service elevator also has the button on its own card.
 - *Whole building*: fire alarm and *The fire is over*, power cut and
   power back, the system key, and *Start over*.
+- *Wear balancing* (the new NFR, `docs/nfr-wear-balancing.md`): floors
+  travelled per elevator, the spread against the 2 % limit, whether
+  balancing mode is on, and for every call *why* that elevator was
+  chosen: nearest (F-DSP-04), tie broken by wear (F-DSP-31) or a
+  balancing detour (F-DSP-32). *Start over like this* starts three weeks
+  into a wear period with uneven counters, with balancing on or off to
+  compare. Each elevator card shows its counter too.
 
 Every button says in one line what it does, and every click explains
 what the controller does about it. *What's happening* lists each trip.
@@ -135,7 +142,8 @@ restart the building empty or from the end of any scenario. Time is
 simulated: pause, +1 s, or run at 0.5–8×. The server listens on
 127.0.0.1 only and accepts a fixed list of inputs. Stop it with Ctrl+C.
 
-**Replay** — twelve scripted scenarios, one or more per use case, with
+**Replay** — thirteen scripted scenarios, one or more per use case plus the
+wear-balancing rule, with
 captions that cite the requirement IDs. Good for a rehearsed demo; it
 needs no server:
 

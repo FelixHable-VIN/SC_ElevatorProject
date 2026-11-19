@@ -23,6 +23,7 @@ from http.server import ThreadingHTTPServer
 from ec.signals import Direction, DoorState, OperatingMode
 from ui.build_replay import LIVE_PLACEHOLDER, PLACEHOLDER, TEMPLATE, build, render, render_page
 from ui.live import ACTIONS, MAX_STEP, Console, InputError, make_handler
+from ui.demo_system import UNEVEN_WEAR
 from ui.scenarios import BY_KEY, SCENARIOS
 from ui.trace_export import DROPPED, export, to_json
 
@@ -168,6 +169,14 @@ class ScenarioOutcomeTest(unittest.TestCase):
                             if e.direction == "NOTE")
         self.assertIn("declared gap", captions)
         self.assertEqual(system.dispatcher.active_requests(), [])
+
+    def test_f_dsp_32_wear_scenario_sends_the_less_worn_cab(self):
+        system = BY_KEY["wear"].build()
+        assigned = [e.args for e in system.recorder.entries
+                    if e.name == "set_assigned_cab_indicator" and e.args[2] is not None]
+        self.assertEqual(assigned[0], (2, Direction.UP, 2))      # cab 1 is nearer
+        self.assertEqual(assigned[1], (16, Direction.DOWN, 4))   # tie: cab 4 less worn
+        self.assertIn("WEAR_BALANCING_ON", system.log_kinds())
 
     def test_every_use_case_has_a_scenario(self):
         """UC-01 to UC-16 each appear in some scenario's coverage line."""
@@ -516,6 +525,51 @@ class SimpleConsoleTest(unittest.TestCase):
             del ACTIONS["broken"]
             server.shutdown()
             server.server_close()
+
+    def wear_building(self, balancing=True):
+        state = self.console.reset({"wear": "uneven", "balancing": balancing})
+        self.session, self.next = state["session"], state["next"]
+        return state["status"]["wear"]
+
+    def call(self, floor, direction):
+        self.step(0.0, {"do": "hall", "floor": floor, "dir": direction, "pressed": True},
+                  {"do": "hall", "floor": floor, "dir": direction, "pressed": False})
+        return self.status()["wear"]["decisions"][-1]
+
+    def test_n_wear_01_counters_survive_into_the_live_building(self):
+        wear = self.wear_building()
+        self.assertEqual(wear["floors"], {str(c): n for c, n in UNEVEN_WEAR.items()})
+        self.assertGreater(wear["spread"], wear["limit"])
+        self.assertFalse(wear["balancing"])           # switches at the first call
+        self.step(0.0, {"do": "floor", "cab": 3, "floor": 1, "pressed": True},
+                  {"do": "floor", "cab": 3, "floor": 1, "pressed": False})
+        self.run_until(lambda: self.status()["cabs"]["3"]["floor"] == 1, limit=90)
+        self.assertEqual(self.status()["wear"]["floors"]["3"], UNEVEN_WEAR[3] + 11)
+
+    def test_f_dsp_32_balancing_sends_a_farther_less_worn_cab_and_says_why(self):
+        self.wear_building()
+        decision = self.call(2, "UP")
+        self.assertEqual((decision["cab"], decision["rule"]), (2, "F-DSP-32"))
+        self.assertIn("instead of the nearest, elevator 1", decision["text"])
+        self.assertTrue(self.status()["wear"]["balancing"])
+
+    def test_f_dsp_04_with_balancing_off_the_nearest_cab_wins(self):
+        self.wear_building(balancing=False)
+        decision = self.call(2, "UP")
+        self.assertEqual((decision["cab"], decision["rule"]), (1, "F-DSP-04"))
+        self.assertFalse(self.status()["wear"]["enabled"])
+
+    def test_f_dsp_31_a_tie_goes_to_the_less_worn_cab(self):
+        self.wear_building()
+        decision = self.call(16, "DOWN")              # cabs 3 and 4, both 4 floors away
+        self.assertEqual((decision["cab"], decision["rule"]), (4, "F-DSP-31"))
+
+    def test_a_new_building_starts_a_new_wear_period(self):
+        wear = self.status()["wear"]
+        self.assertEqual(set(wear["floors"].values()), {0})
+        self.assertEqual(wear["preset"], "new")
+        with self.assertRaises(InputError):
+            self.console.reset({"wear": "worn out"})
 
     def test_a_passenger_notices_a_fire_and_takes_the_stairs(self):
         self.step(0.0, {"do": "ride", "from": 18, "to": 3})

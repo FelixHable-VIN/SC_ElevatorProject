@@ -90,6 +90,12 @@ things, each for a reason we found while prototyping:
   controller gains an optional `wear_path` so the counters survive a
   restart.
 - `ui/wear_run.py` runs the long simulations below.
+- `ui/wear_watch.py` shows it in the live console: counters, spread and
+  mode, and for every assignment which rule chose the cab. It asks
+  `select_cab` what the SRS rule alone would have chosen at that moment.
+  The live console can start three weeks into a period with uneven
+  counters (`UNEVEN_WEAR`, loaded through `wear_path`), with balancing on
+  or off; replay scenario *Wear balancing* tells the same story.
 
 ## Evidence
 
