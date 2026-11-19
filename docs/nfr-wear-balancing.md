@@ -111,28 +111,26 @@ random floors, one call every 20 s.
 | Residential, 2 days | on | 20442 / 20439 / 20447 / 20434 | 0.06 % | 12.7 s | 39 s |
 | Normal, 2 days | off | 27567 / 26823 / 26732 / 26425 | 4.14 % | 19.7 s | 52 s |
 | Normal, 2 days | on | 26993 / 26919 / 27013 / 26984 | 0.35 % | 20.2 s | 54 s |
-| Residential, 31 days | on | 319309 / 319302 / 319293 / 319300 | 0.01 % | 12.9 s | 40 s |
-| Normal, 31 days | on | 422511 / 422259 / 422440 / 422295 | 0.06 % | 20.4 s | 55 s |
-
-The two 31-day rows and the records below were measured before the
-tie order changed in review on 18 Nov; the 31-day runs are being redone.
+| Residential, 31 days | on | 317253 / 317254 / 317255 / 317272 | 0.01 % | 12.8 s | 41 s |
+| Normal, 31 days | on | 420525 / 420440 / 420342 / 420822 | 0.11 % | 20.3 s | 55 s |
 
 The month-end records the wear meter wrote in the 31-day runs
 (N-WEAR-02):
 
 ```
-2026-12-17 10:00:00.5  WEAR_MONTH_END  month 1 of 6: cab 1 308676, cab 2 308631, cab 3 308622, cab 4 308602 floors; spread 0.02%   (residential)
-2026-12-17 10:00:00.5  WEAR_MONTH_END  month 1 of 6: cab 1 408291, cab 2 408606, cab 3 408435, cab 4 408461 floors; spread 0.08%   (normal)
+2026-12-17 10:00:00.5  WEAR_MONTH_END  month 1 of 6: cab 1 306641, cab 2 306666, cab 3 306656, cab 4 306614 floors; spread 0.02%   (residential)
+2026-12-17 10:00:00.5  WEAR_MONTH_END  month 1 of 6: cab 1 406653, cab 2 406764, cab 3 406671, cab 4 406657 floors; spread 0.03%   (normal)
 ```
 
-The SRS rule alone breaks N-WEAR-02 under both profiles. With balancing
-the month-end spread is under 0.1 %, and the worst daily sample over the
-month was 0.48 %, on day 1. The average wait moves by less than a second
-and stays well inside N-PERF-05 (35 s average, 90 s for 95 %). The
-balancing mode switched 68 and 60 times, all within the first two days.
-After that the tie-break of F-DSP-31 alone keeps the counters together.
-One passenger in the normal run gave up after 240 s, about one in
-134 000.
+All rows were measured with the tie order agreed in review on 18 Nov
+(counter before the idle rule). The SRS rule alone breaks N-WEAR-02 under
+both profiles. With balancing the month-end spread is under 0.1 %. The
+worst daily sample over the month was 1.05 %, on day 1 of the normal run;
+after day 2 no daily sample was above 0.4 %. The average wait moves by
+less than a second and stays well inside N-PERF-05 (35 s average, 90 s for
+95 %). The balancing mode switched 68 and 66 times, all within the first
+two days. After that the tie-break of F-DSP-31 alone keeps the counters
+together. No passenger gave up in either run.
 
 ## What is not verified
 
