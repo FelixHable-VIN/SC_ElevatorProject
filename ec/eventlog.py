@@ -24,6 +24,10 @@ Decisions where the SRS leaves room are question 42 in
 period is met by keeping everything; a failed export is retried after
 EXPORT RETRY INTERVAL and alerts once per run of failures.
 
+A record whose kind is in :data:`STAFF_ALERT_KINDS` is also sent as a
+staff alert. The module that reports it only measures; the log raises the
+alert, as it does for its own failures (question 49).
+
 No real clock: timestamps come from :class:`SimulationClock`. File
 storage is optional; without a path the log lives in memory only.
 """
@@ -46,6 +50,12 @@ GENESIS_HASH = "0" * 64
 #: How soon a failed export is tried again (question 42). The shortest
 #: export interval Table 6 allows.
 EXPORT_RETRY_INTERVAL = 300.0
+
+#: Record kinds that also go to the Building Management Office as a staff
+#: alert (Table 5, "Staff alerts"), with the name the alert starts with.
+#: WEAR_LIMIT_EXCEEDED comes from ``wear.py`` and belongs to the new wear
+#: NFR, not to the SRS: Table 5 does not list it (question 49).
+STAFF_ALERT_KINDS = {"WEAR_LIMIT_EXCEEDED": "wear balancing"}
 
 
 @dataclass(frozen=True)
@@ -180,6 +190,9 @@ class EventLog:
         if self._path is not None:
             with self._path.open("a", encoding="utf-8") as stored:
                 stored.write(rec.to_json() + "\n")
+        alert = STAFF_ALERT_KINDS.get(kind)
+        if alert is not None:
+            self.equipment.send_staff_alert(f"{rec.stamp} {alert}: {detail}")
         return rec
 
     # --- adapters for the callbacks the modules already have ----------
