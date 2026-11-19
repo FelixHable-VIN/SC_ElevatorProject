@@ -245,14 +245,21 @@ body.live:not(.simple) .simple-only { display: none !important; }
 .decisions li.F-DSP-32 { background: var(--accent-bg); }
 .decisions li.F-DSP-31 { background: var(--ok-bg); }
 .card .wear { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
-body.live.simple .main { grid-template-columns: auto minmax(200px, 1fr) 360px; }
-body.live.simple .head, body.live.simple .floor { grid-template-columns: 28px 62px repeat(var(--cabs), 54px); }
-body.live.simple .cabs-layer { left: 90px; grid-template-columns: repeat(var(--cabs), 54px); }
-body.live.simple .grid { min-width: 0; width: max-content; }
+.usage-key { display: inline-block; width: 22px; height: 5px; border-radius: 3px; margin-right: 5px; vertical-align: 2px; background: linear-gradient(90deg, var(--ok) 30%, var(--panel-2) 30%); }
+body.live.simple .main { grid-template-columns: minmax(420px, 1.3fr) minmax(220px, 1fr) 360px; }
+body.live.simple .head, body.live.simple .floor { grid-template-columns: 28px 62px repeat(var(--cabs), minmax(54px, 1fr)); }
+body.live.simple .cabs-layer { left: 90px; grid-template-columns: repeat(var(--cabs), minmax(54px, 1fr)); }
+body.live.simple .grid { min-width: calc(90px + var(--cabs) * 54px); width: 100%; }
+.head .usage { display: block; height: 5px; margin: 4px 10px 0; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.head .usage i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .3s; }
+.head .usage.least i { background: var(--ok); }
+.head .usage.most i { background: var(--warn); }
+.head .ut { display: block; font-size: 10.5px; line-height: 1.4; color: var(--text-3); white-space: nowrap; }
+.head .ut.least { color: var(--ok); font-weight: 600; }
 body.live.simple .cards { grid-template-columns: 1fr; }
 body.live.simple .card { cursor: pointer; }
 body.live.simple .card .fixit { margin-top: 6px; width: 100%; background: var(--ok-bg); border-color: var(--ok); color: var(--ok); font-weight: 600; }
-@media (max-width: 1100px) { body.live.simple .main { grid-template-columns: auto minmax(0, 1fr); } body.live.simple .easy { grid-column: 1 / -1; } }
+@media (max-width: 1100px) { body.live.simple .main { grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); } body.live.simple .easy { grid-column: 1 / -1; } }
 @media (max-width: 700px) { body.live.simple .main { grid-template-columns: minmax(0, 1fr); } }
 .divider { border-top: 1px solid var(--line); }
 </style>
@@ -279,10 +286,10 @@ body.live.simple .card .fixit { margin-top: 6px; width: 100%; background: var(--
     <span class="grp"><span class="lbl">System key</span><button class="k" id="powerKey"></button></span>
     <span class="grp"><span class="lbl">Fire alarm</span><button class="k" id="fireAlarm"></button></span>
     <span class="grp"><span class="lbl">Power</span>
-      <button class="k" data-act='{"do":"power","event":"MAIN_POWER_LOST"}' title="UC-16 is a declared gap (D-7)">Main lost</button>
-      <button class="k" data-act='{"do":"power","event":"BACKUP_POWER_ON"}'>Backup on</button>
-      <button class="k" data-act='{"do":"power","event":"MAIN_POWER_RESTORED"}'>Restored</button></span>
-    <span class="grp"><button class="k" data-act='{"do":"reset","cab":null}' title="System-level staff reset (fire override); staff card">Staff reset · building</button></span>
+      <button class="k" id="pwLost" data-act='{"do":"power","event":"MAIN_POWER_LOST"}'>Main lost</button>
+      <button class="k" id="pwBackup" data-act='{"do":"power","event":"BACKUP_POWER_ON"}'>Backup on</button>
+      <button class="k" id="pwRestored" data-act='{"do":"power","event":"MAIN_POWER_RESTORED"}'>Restored</button></span>
+    <span class="grp"><button class="k" data-act='{"do":"reset","cab":null}' title="System-level staff reset with the staff card: releases the fire override after a fire (F-FIR-08). Faults at one cab need the reset in that cab's panel.">Staff reset · building</button></span>
   </section>
   <div class="caption" id="caption" aria-live="polite"><span class="text" id="captionText"></span><span class="refs" id="captionRefs"></span></div>
   <div class="controls">
@@ -311,6 +318,7 @@ body.live.simple .card .fixit { margin-top: 6px; width: 100%; background: var(--
         <span><b>▲▼</b> call buttons: click one to call an elevator</span>
         <span><span class="badge">3</span> elevator 3 is on its way</span>
         <span><i class="m"></i>moving</span><span><i class="o"></i>out of service</span><span><i class="g"></i>goods elevator</span>
+        <span><span class="usage-key"></span>under each number: floors travelled; <b style="color:var(--ok)">green</b> is the least used, the one wear balancing prefers</span>
       </div>
       <div class="legend adv-only">
         <span><i></i>idle or stopped</span><span><i class="m"></i>moving</span>
@@ -620,7 +628,10 @@ function buildStatic() {
   let html = `<div class="head"><div></div><div style="text-align:left;padding-left:4px">${simple ? "call" : "landing"}</div>`;
   for (const c of trace.cabs) {
     const name = simple ? (c === trace.goods_cab ? `${c} goods` : `${c}`) : (c === trace.goods_cab ? `cab ${c} · goods` : `cab ${c}`);
-    html += `<div class="${c === trace.goods_cab ? "goods" : ""}"${simple ? ` title="elevator ${c}"` : ""}>${name}</div>`;
+    const meter = !simple ? "" : c === trace.goods_cab
+      ? `<span class="ut" title="The goods elevator is not part of wear balancing">not balanced</span>`
+      : `<span class="usage" id="wu${c}"><i></i></span><span class="ut" id="wt${c}"></span>`;
+    html += `<div class="${c === trace.goods_cab ? "goods" : ""}"${simple ? ` title="elevator ${c}"` : ""}>${name}${meter}</div>`;
   }
   html += `</div>`;
   const top = trace.floors.length - 1;
@@ -753,7 +764,7 @@ function render() {
       cards.push([c, `<div class="top"><span class="name">elevator ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
         <div class="disp">floor ${escapeHtml(where)}</div>
         <div class="meta">${out ? `<span style="color:var(--bad)">${escapeHtml(doing)}</span>` : doing} · ${inside}${blocked}</div>
-        <div class="wear">⚖ ${st.wear ? st.wear.floors[c].toLocaleString("en") : 0} floors travelled${c === trace.goods_cab ? " (not balanced)" : ""}</div>${msg}${fix}`]);
+        <div class="wear">⚖ ${st.wear ? st.wear.floors[c].toLocaleString("en") : 0} floors travelled${c === trace.goods_cab ? " (not balanced)" : leastUsed(st.wear, c) ? ` · <b style="color:var(--ok)">least used</b>` : ""}</div>${msg}${fix}`]);
       continue;
     }
     cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
@@ -773,6 +784,7 @@ function render() {
   if (sys.fire) pills.push(`<span class="pill bad">FIRE ALARM</span>`);
   else if (sys.override) pills.push(`<span class="pill bad">fire override · staff reset needed</span>`);
   if (!sys.power) pills.push(`<span class="pill bad">main power lost</span>`);
+  if (st && st.backup_power) pills.push(`<span class="pill bad" title="Evacuation on backup power is a declared gap (D-7)">on backup power</span>`);
   if (st && st.wear && st.wear.balancing) pills.push(`<span class="pill" title="F-DSP-32: spread ${(100 * st.wear.spread).toFixed(2)} %">wear balancing ON</span>`);
   const pillHtml = pills.join(" ");
   if ($("statepills").innerHTML !== pillHtml) $("statepills").innerHTML = pillHtml;
@@ -902,6 +914,11 @@ async function pump(dt) {
     if (j.stale) { loadFull(j); flash("The building was restarted from another tab."); }
     else {
       if (j.entries.length) { trace.entries.push(...j.entries); model = buildModel(trace); cleanDoors(model); }
+      if (!live.simple) {
+        let reply = null;
+        for (const e of j.entries) if (e.dir === "EC") reply = replyText(e) || reply;
+        if (reply) live.flash = { text: reply.text, until: performance.now() + 10000, warn: reply.warn };
+      }
       live.next = j.next; live.status = j.status;
       t = trace.duration = j.now;
       if (j.errors && j.errors.length) flash(j.errors.join("; "));
@@ -990,6 +1007,34 @@ function renderControls(s) {
   const st = live.status;
   tg("powerKey", !st.on, "OFF · turn ON", "ON · turn OFF");
   tg("fireAlarm", st.fire_alarm, "ACTIVE · clear", "raise alarm");
+  // The Electricity System's order: main lost, then backup on, then restored.
+  const pw = (id, ok, why) => { const b = $(id); b.disabled = !ok; b.title = ok ? "" : why; };
+  pw("pwLost", st.main_power, "Main power is already lost.");
+  pw("pwBackup", !st.main_power && !st.backup_power, st.backup_power ? "Backup power is already on." : "Backup power comes on only after main power is lost.");
+  pw("pwRestored", !st.main_power, "Main power is on.");
+}
+
+// The EC's answer to a staff or building input, in plain words, for the
+// caption of the advanced view. Read from the event-log records it wrote.
+function replyText(e) {
+  const a = e.args, n = e.name, d = a[1] || "";
+  if (n === "STAFF_RESET_NOT_APPLIED")
+    return { warn: true, text: "Staff reset · building releases only the fire override after a fire (F-FIR-08), and there is none now, so nothing changes. A fault or Emergency Stop at one cab needs the Staff reset in that cab's panel (F-FLT-08)." };
+  if (n === "STAFF_RESET_REJECTED") return { warn: true, text: `Staff reset refused: ${d}.` };
+  if (n === "STAFF_RESET") {
+    if (d.includes("nothing latched")) return { warn: false, text: `Staff reset at cab ${a[0]}: nothing was latched, so there was nothing to clear.` };
+    const m = d.match(/cleared: (.*?); still latched: (.*)$/);
+    if (!m) return { warn: false, text: `Staff reset: ${d}` };
+    if (m[1] === "none") return { warn: true, text: `Staff reset at cab ${a[0]} cleared nothing. Still latched: ${m[2]}. Remove the cause first (Repair the fault, release the Emergency Stop, make the signals valid), then reset again (F-FLT-06).` };
+    return { warn: false, text: `Staff reset at cab ${a[0]} cleared ${m[1]}.` + (m[2] === "none" ? " The cab is back in service." : ` Still latched: ${m[2]}.`) };
+  }
+  if (n === "FIRE_RESET") return { warn: false, text: "The building staff reset released the fire override (F-FIR-08). Cabs with no other condition return to service." };
+  if (n === "POWER" && a[2] === "conditions") {
+    if (d === "MAIN_POWER_LOST") return { warn: true, text: "Main power lost. Moving cabs stop and no new calls are taken. Next: Backup on, or Restored." };
+    if (d === "BACKUP_POWER_ON") return { warn: true, text: "Backup power is on. The EC records it and keeps every cab where it is: evacuation on backup power, one cab at a time to the nearest floor (F-PWR-02 to F-PWR-09), is a declared gap of Phase 2 (D-7). Press Restored to bring main power back." };
+    if (d === "MAIN_POWER_RESTORED") return { warn: false, text: "Main power restored. Normal service resumes, and waiting calls go to the nearest cab." };
+  }
+  return null;
 }
 
 // ------------------------------------------------- simple mode panel
@@ -1062,6 +1107,11 @@ function renderEasy() {
 }
 
 const pct = (x) => (100 * x).toFixed(2) + " %";
+function leastUsed(w, c) {
+  if (!w || !w.passenger_cabs.includes(c)) return false;
+  const n = w.passenger_cabs.map((x) => w.floors[x]);
+  return Math.max(...n) > Math.min(...n) && w.floors[c] === Math.min(...n);
+}
 function setHtml(id, html) { const el = $(id); if (el._html !== html) { el.innerHTML = html; el._html = html; } }
 
 function renderWear(w) {
@@ -1075,6 +1125,18 @@ function renderWear(w) {
     const cls = max > min && v === max ? "most" : max > min && v === min ? "least" : "";
     return `<div class="wb ${cls}" title="${v.toLocaleString("en")} floors this period"><span>elevator ${c}</span><span class="bar"><i style="width:${max > min ? (100 * ahead / (max - min)).toFixed(1) : 0}%"></i></span><span class="n">${ahead ? "+" + ahead.toLocaleString("en") : "least"}</span></div>`;
   }).join(""));
+  // Usage meters under the elevator numbers in the building view.
+  for (const c of cabs) {
+    const bar = $("wu" + c), txt = $("wt" + c); if (!bar) continue;
+    const v = w.floors[c], even = max === min;
+    bar.classList.toggle("least", !even && v === min);
+    bar.classList.toggle("most", !even && v === max);
+    bar.firstElementChild.style.width = (even ? 12 : 12 + 88 * (v - min) / (max - min)).toFixed(1) + "%";
+    bar.title = txt.title = `elevator ${c}: ${v.toLocaleString("en")} floors travelled this wear period`;
+    txt.classList.toggle("least", !even && v === min);
+    const label = even ? (max ? "even" : "0 floors") : v === min ? "least used" : `+${(v - min).toLocaleString("en")}`;
+    if (txt.textContent !== label) txt.textContent = label;
+  }
   const scale = 0.025;                                   // the gauge shows 0 to 2.5 %
   const g = $("wearGauge");
   g.querySelector(".fill").style.width = Math.min(100, 100 * w.spread / scale) + "%";

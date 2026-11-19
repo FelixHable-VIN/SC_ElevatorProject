@@ -127,7 +127,8 @@ a time.
   chosen: nearest (F-DSP-04), tie broken by wear (F-DSP-31) or a
   balancing detour (F-DSP-32). *Start over like this* starts three weeks
   into a wear period with uneven counters, with balancing on or off to
-  compare. Each elevator card shows its counter too.
+  compare. A usage meter under each elevator number in the building, and
+  its card, mark the least-used elevator in green: the one balancing prefers.
 
 Every button says in one line what it does, and every click explains
 what the controller does about it. *What's happening* lists each trip.

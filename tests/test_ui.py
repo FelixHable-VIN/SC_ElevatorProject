@@ -367,6 +367,51 @@ class LiveConsoleTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def ec_kinds(self, reply):
+        return [e["name"] for e in reply["entries"] if e["dir"] == "EC"]
+
+    def test_f_flt_08_building_reset_without_a_fire_says_it_did_nothing(self):
+        reply = self.step(0.5, {"do": "reset", "cab": None})
+        self.assertIn("STAFF_RESET_NOT_APPLIED", self.ec_kinds(reply))
+
+    def test_f_fir_08_building_reset_after_a_fire_releases_the_override(self):
+        self.step(0.0, {"do": "fire", "active": True})
+        self.step(3.0, {"do": "fire", "active": False})
+        reply = self.step(0.5, {"do": "reset", "cab": None})
+        self.assertIn("FIRE_RESET", self.ec_kinds(reply))
+        self.assertFalse(self.console.state()["status"]["fire_override"])
+
+    def test_f_flt_06_cab_reset_refuses_while_the_fault_is_active(self):
+        self.step(1.0, {"do": "fault", "cab": 2, "kind": "EQUIPMENT_FAULT"})
+        reply = self.step(0.5, {"do": "reset", "cab": 2})
+        detail = [e["args"][1] for e in reply["entries"] if e["name"] == "STAFF_RESET"][0]
+        self.assertIn("cleared: none", detail)
+        self.step(1.0, {"do": "repair", "cab": 2})
+        reply = self.step(0.5, {"do": "reset", "cab": 2})
+        self.assertIn("CAB_AVAILABLE", self.ec_kinds(reply))
+
+    def test_backup_power_is_recorded_and_every_cab_holds(self):
+        """F-PWR evacuation is a declared gap (D-7): nothing moves on backup."""
+        self.step(0.0, {"do": "hall", "floor": 18, "dir": "DOWN", "pressed": True},
+                  {"do": "hall", "floor": 18, "dir": "DOWN", "pressed": False})
+        self.step(4.0, {"do": "power", "event": "MAIN_POWER_LOST"})
+        self.step(5.0)
+        reply = self.step(0.5, {"do": "power", "event": "BACKUP_POWER_ON"})
+        self.assertIn("POWER", self.ec_kinds(reply))
+        status = self.console.state()["status"]
+        self.assertTrue(status["backup_power"])
+        floors = {c: s["floor"] for c, s in status["cabs"].items()}
+        for _ in range(6):
+            reply = self.step(5.0)
+        self.assertFalse([e for e in reply["entries"] if e["name"] in ("move_up", "move_down")])
+        self.assertEqual(floors, {c: s["floor"] for c, s in
+                                  self.console.state()["status"]["cabs"].items()})
+
+    def test_the_page_explains_resets_and_orders_the_power_buttons(self):
+        template = TEMPLATE.read_text(encoding="utf-8")
+        for needle in ('id="pwBackup"', "STAFF_RESET_NOT_APPLIED", "BACKUP_POWER_ON", "function replyText"):
+            self.assertIn(needle, template)
+
     def test_live_page_is_the_viewer_in_live_mode(self):
         page = render_page([], live=True)
         self.assertIn("const LIVE = true;", page)

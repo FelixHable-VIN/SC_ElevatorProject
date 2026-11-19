@@ -22,7 +22,9 @@ not.
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
+import weakref
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
@@ -114,8 +116,9 @@ class DemoSystem:
         """
         if floors is None:
             return None
-        self._wear_dir = tempfile.TemporaryDirectory(prefix="ec-wear-")
-        path = Path(self._wear_dir.name) / "wear.json"
+        folder = tempfile.mkdtemp(prefix="ec-wear-")
+        weakref.finalize(self, shutil.rmtree, folder, True)
+        path = Path(folder) / "wear.json"
         path.write_text(json.dumps({
             "period_start": (START - timedelta(days=days)).isoformat(),
             "months_recorded": 0,
