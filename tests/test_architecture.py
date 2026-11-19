@@ -26,6 +26,7 @@ CONTROLLER_MODULES = (
     "doors.py",
     "eventlog.py",
     "safety.py",
+    "wear.py",
 )
 
 #: Real-clock calls. Permitted only in ``clock.py``, which is the one

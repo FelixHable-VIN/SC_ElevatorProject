@@ -39,6 +39,8 @@ full suite on every push and every PR; `main` has never been red.
 | 15 Nov | — | Dispatcher: cabs returning to service in one building-wide input are compared together (F-DSP-04, question 43); found with the live console | Do Dinh Phuc |
 | 15 Nov | #13 | WP-4 follow-up: access control tested end to end through the real cab and controller; reload authorization (D-25) in `access.py`, `controller.py`, `equipment.py`, `simulator.py`; review fixes | Minh Hien |
 | 17 Nov | — | Dispatcher: a cab leaving service while it held several calls tripped an assertion (F-DSP-14); found from the GUI ("three calls, then a power cut") | Do Dinh Phuc |
+| 19 Nov | — | GUI: staff reset and backup power looked dead in the advanced view. Both work as specified (building reset releases only a fire override, F-FIR-08; backup evacuation is the D-7 gap), but nothing on screen said so. The caption now gives the EC's answer, power buttons follow main lost → backup → restored, backup power has a pill | Do Dinh Phuc |
+| 19 Nov | — | GUI for wear balancing (N-WEAR, F-DSP-31/32): counters, spread and mode in the live console, each assignment explained (`ui/wear_watch.py`), uneven-wear start, replay scenario 13 | Do Dinh Phuc |
 | 17 Nov | — | GUI feedback from Minh Hien: collapsible sections, narrower shafts with the elevators beside them, goods elevator moves (UC-04), jammed door, *Fix* on each out-of-service card, errors reported instead of a dropped connection | Do Dinh Phuc |
 
 ### State at 13 Nov (evening)
@@ -129,7 +131,7 @@ Stop, faults, sensor signals, mode keys, the system key, staff reset,
 the fire alarm and power events can be operated at any time. Rule 1
 holds because the browser only *asks* for simulated time to pass and the
 server never reads a clock; rule 2 holds because nothing in `ec/` knows
-the console exists. The replay stays, as the safe demo path: twelve
+the console exists. The replay stays, as the safe demo path: twelve (now thirteen, with wear balancing)
 recorded scenarios now cover every use case, UC-16 included as a
 declared gap. Event-log records are mirrored into the trace as `EC`
 entries, so the viewer shows decisions taken inside the EC (a cab
@@ -246,6 +248,27 @@ Office link (DEC-32 explicitly ties reloading to staff authentication).
 F-ACC-09's acceptance criterion is unchanged: a staff reload of a table
 that revokes a card takes effect at once. Agreed with WP-6 on 14 Nov.
 Verified by the `test_decision_q20e_*` tests in `tests/test_access.py`.
+
+### Beyond the SRS
+
+**D-26 · Wear balancing as a hierarchy on top of the dispatching rule**
+A new NFR asks that the floors accumulated by the cabs stay within 2 % of
+each other each month and 5 % over six months, with the counter reset
+every six months (`docs/nfr-wear-balancing.md`). The SRS rule alone
+misses it: in seeded two-day runs the spread was 29.75 % (traffic via the
+lobby) and 4.14 % (Table 3.7 normal profile), mostly because F-DSP-06
+gives every tie to cab 1. New module `ec/wear.py` counts floors from the
+Floor Sensor reports; the controller routes them and hands the counters
+to the dispatcher. `select_cab` now breaks the last tie by the counter
+before the cab ID (F-DSP-31). When the spread reaches 1.5 % it switches
+to the least-travelled eligible cab within 4 extra floors until the
+spread is back at 1.0 % (F-DSP-32). Result: 0.36 % and 0.25 %, with the
+average wait up by 0.1 s and 0.4 s. Rejected: the note's literal rule
+(switch at 2 %, least-worn cab anywhere). It starts correcting only
+after the limit is broken and cost 17 % in average wait in our
+prototype. F-DSP-04 to F-DSP-06 are knowingly changed; the switch
+`WEAR_BALANCING_ENABLED` restores them. Questions 44 to 48; tests in
+`tests/test_wear.py`.
 
 ### Process
 

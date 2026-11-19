@@ -15,7 +15,7 @@ from typing import Callable, Dict, List
 
 from ec.signals import Direction, DoorState, FaultKind, MotionState, OperatingMode, PowerEvent
 
-from .demo_system import STAFF_CARD, DemoSystem, resident
+from .demo_system import STAFF_CARD, UNEVEN_WEAR, DemoSystem, resident
 
 UP = Direction.UP
 DOWN = Direction.DOWN
@@ -577,6 +577,47 @@ def power_events() -> DemoSystem:
     return system
 
 
+# ======================================================================
+# 13. Wear balancing: the new NFR (N-WEAR-02, F-DSP-31, F-DSP-32)
+# ======================================================================
+
+def wear_balancing() -> DemoSystem:
+    system = DemoSystem({1: 1, 2: 5, 3: 12, 4: 20, 5: 0}, CREDENTIALS, wear=UNEVEN_WEAR)
+    floors = system.ec.wear.distances()
+    system.note(f"Three weeks into the wear period. Cab 1 has travelled {floors[1]} floors, "
+                f"cab 2 only {floors[2]}: a spread of {system.ec.wear.spread():.1%}, above "
+                f"the 2 % a month the new requirement allows.",
+                "N-WEAR-01, N-WEAR-02, docs/nfr-wear-balancing.md")
+    system.run(2.0)
+    system.call(2, UP)
+    system.note(f"UP at 2. Cab 1 is one floor away, cab 2 three. The spread is above 1.5 %, "
+                f"so balancing switches on and the call goes to cab "
+                f"{system.assigned_cab(2, UP)}: the least travelled cab no more than 4 "
+                f"floors farther than the nearest.", "F-DSP-32, WEAR_DETOUR_LIMIT")
+    system.wait_doors_open(2, 2)
+    system.board(2, 75.0, 7, card=RESIDENT_12)
+    system.note("The resident rides to 7. Every floor cab 2 passes adds to its counter, "
+                "and the spread closes.", "N-WEAR-01")
+    system.wait_doors_open(2, 7)
+    system.alight(2, 75.0)
+    system.run(6.0)
+    system.call(16, DOWN)
+    system.note(f"DOWN at 16: cabs 3 and 4 are both four floors away and idle, a tie. The "
+                f"SRS gives ties to the lowest cab ID, cab 3; the wear counters decide "
+                f"first, so it goes to cab {system.assigned_cab(16, DOWN)}, which has "
+                f"travelled less.", "F-DSP-31, F-DSP-06")
+    system.wait_doors_open(4, 16)
+    system.run(8.0)
+    floors = system.ec.wear.distances()
+    system.note(f"Counters now: " + ", ".join(f"cab {c} {floors[c]}" for c in (1, 2, 3, 4))
+                + f" floors; spread {system.ec.wear.spread():.1%}. Balancing stays on until "
+                f"the spread is down to 1 %, and never relaxes eligibility or delays a call.",
+                "F-DSP-32, F-DSP-01")
+    system.wait_idle()
+    system.run(2.0)
+    return system
+
+
 SCENARIOS: List[Scenario] = [
     Scenario("journey", "One passenger journey", "UC-01 · UC-02 · UC-03 · UC-15",
              "A resident on floor 7 travels to floor 12: call, assignment, travel, "
@@ -614,6 +655,9 @@ SCENARIOS: List[Scenario] = [
     Scenario("power", "Power loss (declared gap)", "UC-16",
              "Main power fails and returns. Cabs stop; backup evacuation is not part of "
              "Phase 2 (D-7).", power_events),
+    Scenario("wear", "Wear balancing (new NFR)", "N-WEAR-02 · F-DSP-31 · F-DSP-32",
+             "Uneven floor counters: balancing sends a slightly farther cab, and a tie "
+             "goes to the least travelled cab.", wear_balancing),
 ]
 
 BY_KEY: Dict[str, Scenario] = {s.key: s for s in SCENARIOS}

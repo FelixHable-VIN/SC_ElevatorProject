@@ -5,6 +5,22 @@ reassignment part of F-FLT-03, and DEC-02 (the goods cab is outside group
 dispatching). Rush-hour operation (F-DSP-16 to F-DSP-22, 26, 29, 30) and
 cancellation by holding the button (F-DSP-28) are not implemented.
 
+Wear balancing (our F-DSP-31 and F-DSP-32, for the new requirement
+N-WEAR-02/03, ``docs/nfr-wear-balancing.md``) sits on top of policy rules
+1 to 3 as a hierarchy:
+
+* **Always:** when distance and the idle tie-break leave several cabs,
+  the one that has travelled least in the current wear period wins; the
+  lowest cab ID decides only between equal counters (F-DSP-31).
+* **Only while the passenger cabs' counters are too far apart:** the
+  least-travelled eligible cab at most ``WEAR_DETOUR_LIMIT`` floors
+  farther than the nearest wins (F-DSP-32). The mode switches on at
+  ``WEAR_BALANCE_TRIGGER`` and off at ``WEAR_BALANCE_RELEASE``.
+
+Eligibility (rule 1) is never relaxed for wear, and wear never leaves a
+request waiting while an eligible cab exists. ``WEAR_BALANCING_ENABLED =
+False`` restores rules 1 to 3 exactly.
+
 Three design choices worth knowing:
 
 1. **The dispatcher decides, the cab drives.** It hands a hall call to a
@@ -48,6 +64,7 @@ from .clock import SimulationClock
 from .config import Config
 from .equipment import ElevatorEquipment
 from .signals import Direction, floor_distance, floor_label
+from .wear import relative_spread
 
 #: (floor, direction) of one Elevator Request.
 HallCall = Tuple[int, Direction]
@@ -181,24 +198,43 @@ def select_cab(
     views: Iterable[CabView],
     full_threshold: float,
     assignments: Optional[Mapping[int, Sequence[HallCall]]] = None,
+    *,
+    travelled: Optional[Mapping[int, int]] = None,
+    detour_limit: Optional[int] = None,
 ) -> Optional[int]:
     """The cab for a request at ``floor`` going ``direction``, or None.
 
     Nearest eligible cab in floors (F-DSP-04); ties go to an idle cab
-    (F-DSP-05), then to the lowest cab ID, the DEFAULT REQUEST ELEVATOR
-    (F-DSP-06).
+    (F-DSP-05), then to the cab that has travelled least (F-DSP-31), then
+    to the lowest cab ID, the DEFAULT REQUEST ELEVATOR (F-DSP-06).
+
+    ``travelled`` maps a cab ID to the floors it has travelled in the
+    current wear period; without it every cab counts as equal and the rule
+    is exactly F-DSP-04 to F-DSP-06. ``detour_limit`` is given only while
+    wear balancing is active (F-DSP-32): the least-travelled eligible cab
+    at most ``detour_limit`` floors farther than the nearest is chosen.
     """
     assignments = assignments or {}
-    best: Optional[Tuple[int, int, int]] = None
+    travelled = travelled or {}
+    candidates: List[Tuple[int, int, int, int]] = []
     for view in views:
         assigned = assignments.get(view.cab_id, ())
         if ineligibility(view, floor, direction, full_threshold, assigned):
             continue
         idle, _, _ = _motion(view, assigned)
-        key = (floor_distance(view.floor, floor), 0 if idle else 1, view.cab_id)
-        if best is None or key < best:
-            best = key
-    return None if best is None else best[2]
+        candidates.append((
+            floor_distance(view.floor, floor),
+            0 if idle else 1,
+            travelled.get(view.cab_id, 0),
+            view.cab_id,
+        ))
+    if not candidates:
+        return None
+    if detour_limit is None:
+        return min(candidates)[3]                   # F-DSP-04, -05, -31, -06
+    nearest = min(distance for distance, _, _, _ in candidates)
+    within = [c for c in candidates if c[0] <= nearest + detour_limit]
+    return min(within, key=lambda c: (c[2], c[0], c[1], c[3]))[3]   # F-DSP-32
 
 
 # ======================================================================
@@ -214,12 +250,19 @@ class Dispatcher:
         equipment: ElevatorEquipment,
         config: Optional[Config] = None,
         on_event: Optional[Callable[[str, str], None]] = None,
+        travelled: Optional[Callable[[], Mapping[int, int]]] = None,
     ) -> None:
         self.clock = clock
         self.equipment = equipment
         self.config = config or Config()
         # Stage 8 wires the event log here.
         self._on_event = on_event or (lambda kind, detail: None)
+        #: Floors travelled per cab in the current wear period, read from
+        #: ``ec/wear.py`` (N-WEAR-01). None: no wear balancing.
+        self._travelled = travelled
+        #: True while the passenger cabs' counters are too far apart
+        #: (F-DSP-32).
+        self.wear_balancing = False
 
         self._cabs: Dict[int, DispatchCab] = {}
         self._requests: Dict[HallCall, ElevatorRequest] = {}
@@ -444,12 +487,16 @@ class Dispatcher:
         for request in self.unassigned_requests():          # F-DSP-03
             if request.assigned_cab is not None:
                 continue            # assigned by a nested state change
+            travelled = self._wear_picture()
             cab_id = select_cab(
                 request.floor,
                 request.direction,
                 self._passenger_views(),
                 self.config.FULL_LOAD_THRESHOLD,
                 self._assignments(),
+                travelled=travelled,
+                detour_limit=(self.config.WEAR_DETOUR_LIMIT
+                              if self.wear_balancing else None),
             )
             if cab_id is None:
                 if not request.unavailable_reported:        # F-DSP-13, q26
@@ -502,6 +549,37 @@ class Dispatcher:
         if direction is Direction.DOWN:
             return floor > self.config.BOTTOM_FLOOR
         return False
+
+    def _wear_picture(self) -> Optional[Dict[int, int]]:
+        """Floors travelled per passenger cab, and the balancing mode.
+
+        F-DSP-32: balancing switches on when the relative spread reaches
+        WEAR_BALANCE_TRIGGER and off when it falls to WEAR_BALANCE_RELEASE.
+        Both are below the 2 % limit, so the correction starts before the
+        limit is reached, and the gap between them stops the mode from
+        flapping. Before the busiest cab has travelled WEAR_MIN_FLOORS a
+        single trip moves the percentage by tens of points, so balancing
+        stays off (question 48).
+        """
+        if self._travelled is None or not self.config.WEAR_BALANCING_ENABLED:
+            return None
+        counters = self._travelled()
+        travelled = {c: counters.get(c, 0) for c in self.config.PASSENGER_CAB_IDS}
+        spread = relative_spread(travelled.values())
+        if max(travelled.values(), default=0) < self.config.WEAR_MIN_FLOORS:
+            balancing = False
+        elif self.wear_balancing:
+            balancing = spread > self.config.WEAR_BALANCE_RELEASE
+        else:
+            balancing = spread >= self.config.WEAR_BALANCE_TRIGGER
+        if balancing != self.wear_balancing:
+            self.wear_balancing = balancing
+            counts = ", ".join(f"cab {c} {n}" for c, n in travelled.items())
+            self._on_event(
+                "WEAR_BALANCING_ON" if balancing else "WEAR_BALANCING_OFF",
+                f"spread {spread:.2%} ({counts} floors)",
+            )
+        return travelled
 
     def _passenger_views(self) -> List[CabView]:
         """Snapshots of the passenger cabs only (DEC-02)."""

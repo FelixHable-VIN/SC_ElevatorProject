@@ -45,6 +45,12 @@ _RANGES: Dict[str, Tuple[Optional[float], Optional[float]]] = {
     "REASSIGNMENT_TIME": (0, 2),
     "LOG_RETENTION_DAYS": (30, None),
     "LOG_EXPORT_INTERVAL": (300, 86400),      # 5 min - 24 h
+    # wear balancing (not in Table 6; docs/nfr-wear-balancing.md)
+    "WEAR_BALANCE_TRIGGER": (0.001, 0.019),   # below the 2 % limit (q48)
+    "WEAR_BALANCE_RELEASE": (0.0, 0.019),
+    "WEAR_MIN_FLOORS": (0, None),
+    "WEAR_DETOUR_LIMIT": (0, None),           # and within the building
+    "WEAR_RESET_MONTHS": (1, 12),
 }
 
 
@@ -107,6 +113,15 @@ class Config:
     # --- staff ---
     STAFF_CREDENTIAL_LIST: Tuple[str, ...] = ()               # F-ACC-13
 
+    # --- wear balancing (new NFR, docs/nfr-wear-balancing.md) ---
+    #: False restores the SRS rule exactly: nearest, idle, lowest cab ID.
+    WEAR_BALANCING_ENABLED: bool = True                       # F-DSP-31/32
+    WEAR_BALANCE_TRIGGER: float = 0.015                       # F-DSP-32
+    WEAR_BALANCE_RELEASE: float = 0.010                       # F-DSP-32
+    WEAR_MIN_FLOORS: int = 200                                # F-DSP-32, q48
+    WEAR_DETOUR_LIMIT: int = 4                                # F-DSP-32
+    WEAR_RESET_MONTHS: int = 6                                # N-WEAR-04
+
     @property
     def FULL_LOAD_THRESHOLD(self) -> float:
         """Absolute Full threshold in kg (3.2.2.1, baseline 800 kg)."""
@@ -158,6 +173,12 @@ class Config:
             problems.append(
                 "DOOR_MINIMUM_OPEN_TIME must not exceed PERIOD_TIME"
             )
+        if self.WEAR_BALANCE_RELEASE >= self.WEAR_BALANCE_TRIGGER:
+            problems.append(
+                "WEAR_BALANCE_RELEASE must be below WEAR_BALANCE_TRIGGER"
+            )
+        if self.WEAR_DETOUR_LIMIT > self.TOP_FLOOR - self.BOTTOM_FLOOR:
+            problems.append("WEAR_DETOUR_LIMIT exceeds the height of the building")
 
         if problems:
             raise ConfigurationError("CONFIGURATION ERROR: " + "; ".join(problems))

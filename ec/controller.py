@@ -17,6 +17,7 @@ Who owns what
                   message arbiter, the recall trip, parking at OFF
 ``dispatcher.py`` which cab serves which Elevator Request
 ``access.py``     credentials and permitted floors
+``wear.py``       floors travelled per cab (measures only, N-WEAR)
 ``eventlog.py``   the append-only record of all of the above
 ================  ==============================================
 
@@ -66,6 +67,7 @@ from .signals import (
     PowerEvent,
     SignalName,
 )
+from .wear import WearMeter
 
 CONFIGURATION_ERROR = "CONFIGURATION ERROR"       # F-SYS-01
 
@@ -82,6 +84,7 @@ class ElevatorController(EquipmentObserver):
         credential_table: object = None,
         log_path: Optional[Union[str, Path]] = None,
         export_log: bool = True,
+        wear_path: Optional[Union[str, Path]] = None,
     ) -> None:
         self.clock = clock
         self.equipment = equipment
@@ -113,9 +116,13 @@ class ElevatorController(EquipmentObserver):
             inhibitor=lambda c: self.conditions.inhibitor(c),
             show_message=lambda c, text: self.cabs[c].set_message("safety", text),
         )
+        # Floors travelled per cab; survives a restart with a path (N-WEAR).
+        self.wear = WearMeter(clock, self.config, path=wear_path,
+                              on_event=self.log.on_event("wear"))
         self.dispatcher = Dispatcher(
             clock, equipment, self.config,
             on_event=self.log.on_event("dispatcher"),
+            travelled=self.wear.distances,                   # F-DSP-31/32
         )
         for cab_id in self.config.ALL_CAB_IDS:
             self.cabs[cab_id] = Cab(
@@ -198,11 +205,16 @@ class ElevatorController(EquipmentObserver):
     def on_status_tick(self, status: CabStatus) -> None:
         self.monitor.on_status_tick(status)
         self.conditions.on_status_tick(status)
+        self.wear.on_status_tick(status)
         self.cabs[status.cab_id].on_status_tick(status)
 
     def on_floor_reached(self, cab_id: int, floor: int, at: float = 0.0) -> None:
+        """The wear meter counts before the cab hears it: the cab reports
+        its new state to the dispatcher at once, and the dispatcher must
+        decide on the counters including this floor (N-WEAR-01)."""
         self.monitor.on_floor_reached(cab_id, floor, at)
         self.conditions.on_floor_reached(cab_id, floor, at)
+        self.wear.on_floor_reached(cab_id, floor, at)
         self.cabs[cab_id].on_floor_reached(cab_id, floor, at)
 
     def on_slowdown_point(self, cab_id: int, floor: int, direction: Direction,
