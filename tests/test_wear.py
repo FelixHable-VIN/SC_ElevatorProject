@@ -12,9 +12,10 @@ Three layers, as in the code:
   hierarchy, as a pure function and with stub cabs.
 * :class:`TestThroughTheController` — the whole EC with the simulator.
 
-The monthly and six-monthly limits themselves (N-WEAR-02, N-WEAR-03) need
-weeks of simulated traffic; ``python3 -m ui.wear_run`` produces that
-evidence and the results are in ``docs/nfr-wear-balancing.md``.
+No test in this file verifies the monthly and six-monthly limits
+themselves (N-WEAR-02, N-WEAR-03): they need weeks of simulated traffic.
+N-WEAR-02 rests on a manual 31-day run of ``python3 -m ui.wear_run``;
+N-WEAR-03 is unverified. Both are stated in ``docs/nfr-wear-balancing.md``.
 """
 
 import tempfile
@@ -97,9 +98,11 @@ class TestWearMeter(unittest.TestCase):
             self.assertEqual(meter.distances()[1], 0)
             self.assertIn("WEAR_COUNTERS_UNREADABLE", self.kinds())
 
-    # N-WEAR-02 to N-WEAR-04 ---------------------------------------------
+    # month ends and the period end (question 45) ------------------------
+    # These check that and when the spread is recorded, not the 2 % and 5 %
+    # limits of N-WEAR-02 and N-WEAR-03: no unit test verifies those.
 
-    def test_n_wear_02_each_month_end_is_recorded_with_counters_and_spread(self):
+    def test_decision_q45_each_month_end_records_counters_and_spread(self):
         self.ride(1, 1, 21)                    # cab 1: 20 floors, others none
         self.clock.advance(31 * DAY)           # past 15 February
         self.meter.distances()
@@ -109,7 +112,7 @@ class TestWearMeter(unittest.TestCase):
         self.assertIn("cab 1 20", month_ends[0])
         self.assertIn("spread 100.00%", month_ends[0])
 
-    def test_n_wear_03_the_period_end_records_the_six_month_spread(self):
+    def test_decision_q45_the_period_end_records_the_six_month_spread(self):
         for cab_id in (1, 2, 3, 4):
             self.ride(cab_id, 1, 11)           # 10 floors each: spread 0 %
         self.clock.advance(182 * DAY)          # past 15 July
@@ -119,6 +122,8 @@ class TestWearMeter(unittest.TestCase):
         self.assertIn("2026-01-15 to 2026-07-15", resets[0])
         self.assertIn("spread 0.00%", resets[0])
         self.assertEqual(self.kinds().count("WEAR_MONTH_END"), 5)
+
+    # N-WEAR-04 ------------------------------------------------------------
 
     def test_n_wear_04_counters_reset_after_six_calendar_months(self):
         self.ride(1, 1, 9)
@@ -181,14 +186,25 @@ class TestSelection(unittest.TestCase):
         travelled = {1: 100, 2: 5000, 3: 100, 4: 100}
         self.assertEqual(select_cab(10, UP, views, FULL, travelled=travelled), 2)
 
-    def test_f_dsp_31_wear_never_beats_the_idle_tie_break(self):
-        """Example 2 (3.2.2.5) holds even when idle cab 3 has travelled most."""
-        views = [view(1, 5, UP, idle=False, next_stoppable_floor=6),
+    # Example 2 of 3.2.2.5: cab 2 at 8 serving UP and idle cab 3 at 12 are
+    # both 2 floors from the UP request at 10.
+    EXAMPLE_2 = [view(1, 5, UP, idle=False, next_stoppable_floor=6),
                  view(2, 8, UP, idle=False, next_stoppable_floor=9),
                  view(3, 12),
                  view(4, 14, DOWN, idle=False, next_stoppable_floor=13)]
+
+    def test_f_dsp_31_at_the_same_distance_wear_beats_the_idle_tie_break(self):
+        """Busy cab 2 has travelled less than idle cab 3, so cab 2 wins.
+        This deliberately breaks F-DSP-05's acceptance criterion (Example 2)
+        whenever the idle cab has travelled more (question 48)."""
         travelled = {1: 100, 2: 100, 3: 5000, 4: 100}
-        self.assertEqual(select_cab(10, UP, views, FULL, travelled=travelled), 3)
+        self.assertEqual(select_cab(10, UP, self.EXAMPLE_2, FULL, travelled=travelled), 2)
+
+    def test_f_dsp_31_equal_counters_still_give_the_idle_cab(self):
+        """F-DSP-05 still decides between equal counters: Example 2 holds."""
+        travelled = {1: 100, 2: 800, 3: 800, 4: 100}
+        self.assertEqual(select_cab(10, UP, self.EXAMPLE_2, FULL, travelled=travelled), 3)
+        self.assertEqual(select_cab(10, UP, self.EXAMPLE_2, FULL), 3)
 
     def test_f_dsp_32_balancing_takes_the_least_travelled_cab_within_the_limit(self):
         """Cab 1 at 8 is nearest to 10; cab 3 at 13 is 1 floor farther and
@@ -302,6 +318,17 @@ class TestBalancingMode(unittest.TestCase):
         self.counters(5000, 0, 0, 0)
         self.assertEqual(self.press(7, UP), 1, "F-DSP-06: lowest cab ID")
         self.assertFalse(self.dispatcher.wear_balancing)
+
+    def test_f_dsp_31_disabled_by_configuration_restores_the_idle_tie_break(self):
+        """Example 2 (3.2.2.5) with idle cab 3 far more travelled than cab 2:
+        with wear balancing off, F-DSP-05 gives cab 3."""
+        self.make({"WEAR_BALANCING_ENABLED": False})
+        self.cabs[2].floor, self.cabs[2].direction = 8, UP
+        self.cabs[2].idle, self.cabs[2].next_stoppable_floor = False, 9
+        self.cabs[3].floor = 12
+        self.cabs[1].in_service = self.cabs[4].in_service = False
+        self.counters(0, 100, 5000, 0)
+        self.assertEqual(self.press(10, UP), 3, "F-DSP-05: idle cab")
 
 
 # ======================================================================

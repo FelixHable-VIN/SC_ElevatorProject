@@ -822,8 +822,11 @@ counters since the last reset. It is recorded at every month end
 (`WEAR_COUNTERS_RESET`, checked against 5 %). We read the 5 % as a hard
 ceiling and the 2 % as the target the controller steers to. Verified by
 `test_decision_q45_spread_is_relative_to_the_busiest_cab`,
-`test_n_wear_02_each_month_end_is_recorded_with_counters_and_spread` and
-`test_n_wear_03_the_period_end_records_the_six_month_spread`.
+`test_decision_q45_each_month_end_records_counters_and_spread` and
+`test_decision_q45_the_period_end_records_the_six_month_spread`. These
+tests check that and when the spread is recorded, not that it stays within
+2 % or 5 %. N-WEAR-02 rests on a manual 31-day run and N-WEAR-03 is
+unverified (`docs/nfr-wear-balancing.md`).
 
 ## 46. Which travel counts
 
@@ -856,15 +859,75 @@ distance also overrides F-DSP-04 and F-DSP-05 (Vital), and every tie
 goes to the lowest cab ID under F-DSP-06 (Vital), which is the main
 cause of the imbalance.
 
-*Our decision:* the hierarchy is kept, with three changes. (1) The
-lowest cab ID is preceded by the counter as tie-break (F-DSP-31), which
-removes most of the drift at no cost in waiting time. (2) The balance
+*Our decision:* the hierarchy is kept, with three changes. (1) When
+several cabs are at the same distance, the counter decides first, before
+the idle cab (F-DSP-05) and the lowest cab ID (F-DSP-06) (F-DSP-31). This
+removes most of the drift without sending any cab farther. (2) The balance
 logic switches on at 1.5 % and off at 1.0 %, never before the busiest
 cab has travelled 200 floors (F-DSP-32). (3) While it is on, it may
 choose a cab at most 4 floors farther than the nearest. Eligibility is
-never relaxed and wear never delays an assignment. F-DSP-04 and F-DSP-05
-are broken only while balancing is on and only within that bound;
-`WEAR_BALANCING_ENABLED = False` restores the SRS rule. Verified by
+never relaxed and wear never delays an assignment. F-DSP-05 and F-DSP-06
+therefore decide only between equal counters, at all times, so their
+acceptance criteria fail whenever the cab they name has travelled more.
+F-DSP-04 is broken only while balancing is on and only within that bound.
+All three are deliberate changes for the NFR and are declared in section 3
+of the review report. `WEAR_BALANCING_ENABLED = False` restores the SRS
+rule. Revised in review on 18 Nov: the first version put the counter after
+the idle cab, so F-DSP-05 held whenever balancing was off. Verified by
 `test_decision_q48_no_balancing_before_the_minimum_floors`,
 `test_decision_q48_trigger_at_or_above_the_limit_is_a_configuration_error`
 and the `test_f_dsp_31_*` and `test_f_dsp_32_*` tests.
+
+## 49. A passenger cab that stands still for a long time (open)
+
+The spread is taken over all four passenger cabs (question 44). A cab
+that is out of service for days, for example with a fault waiting for
+repair, held in HOLD or under maintenance, travels no floors while the
+other three keep counting. Neither the note nor questions 44 to 48 say
+what should happen then. With the code as it stands:
+
+1. **Balancing stays on for as long as the cab is out.** The cab that is
+   out has the lowest counter, so the spread stays above `WEAR_BALANCE_TRIGGER`.
+   F-DSP-32 keeps sending the other three cabs up to 4 floors farther, for
+   a spread it cannot close while that cab is ineligible (F-DSP-02).
+2. **The 2 % limit can be broken and nobody is told.** The month-end
+   spread is written to the event log (`WEAR_MONTH_END`), but nothing
+   compares it with 2 % and no staff alert is sent. For scale: in the
+   31-day normal-profile run each passenger cab travelled about
+   13 600 floors a day, so one day out of service leaves a cab about 3 %
+   behind at the end of that month unless it catches up.
+3. **When the cab returns, it is preferred for most calls.** It has the
+   smallest counter, so it wins every distance tie (F-DSP-31) and, while
+   balancing is on, every call where it is at most 4 floors farther than
+   the nearest cab (F-DSP-32), until its counter catches up. A cab just
+   back from repair takes the largest share of the work.
+
+*Question:* what should the controller do while a passenger cab is out of
+service, and what should staff be told?
+
+*Options:*
+
+- **A. Keep the measure, alert staff.** Count all four cabs as now. Send a
+  staff alert (Table 5, "Staff alerts", through `send_staff_alert`) when a
+  month-end spread is above 2 % or the period-end spread is above 5 %. The
+  smallest change. It makes a breach visible but changes nothing in 1 or 3,
+  and it adds a reason for an alert that Table 5 does not list.
+- **B. Steer only by the cabs in service.** Decide the F-DSP-32 on/off
+  mode from the passenger cabs that are in service, but keep recording all
+  four at month ends (with the alert from A). This removes 1. A returning
+  cab rejoins the mode decision and is caught up within the 4-floor bound,
+  so 3 remains, at a limited cost to waiting time.
+- **C. Limit the catch-up.** Steer a returning cab by a counter raised to
+  the lowest of the others, while the log keeps its real floors. This
+  removes 3, but the counters the dispatcher uses would no longer be the
+  ones N-WEAR-02 measures, so the limit could be broken by design.
+- **D. Excuse the time out of service.** Record a month in which a cab was
+  out for longer than an agreed time, but do not judge it against 2 %.
+  This changes the requirement itself and needs whoever owns the note to
+  agree.
+
+A and B can be combined; C and D change what the NFR measures.
+
+*Decision:* open. Raised in review on 18 Nov. No option is implemented;
+until one is agreed, the behaviour above stands and
+`docs/nfr-wear-balancing.md` lists it as a known gap.

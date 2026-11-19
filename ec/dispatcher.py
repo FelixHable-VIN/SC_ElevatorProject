@@ -9,9 +9,10 @@ Wear balancing (our F-DSP-31 and F-DSP-32, for the new requirement
 N-WEAR-02/03, ``docs/nfr-wear-balancing.md``) sits on top of policy rules
 1 to 3 as a hierarchy:
 
-* **Always:** when distance and the idle tie-break leave several cabs,
-  the one that has travelled least in the current wear period wins; the
-  lowest cab ID decides only between equal counters (F-DSP-31).
+* **Always:** when several cabs are at the same distance, the one that
+  has travelled least in the current wear period wins. The idle cab
+  (F-DSP-05) and then the lowest cab ID (F-DSP-06) decide only between
+  equal counters (F-DSP-31).
 * **Only while the passenger cabs' counters are too far apart:** the
   least-travelled eligible cab at most ``WEAR_DETOUR_LIMIT`` floors
   farther than the nearest wins (F-DSP-32). The mode switches on at
@@ -204,15 +205,17 @@ def select_cab(
 ) -> Optional[int]:
     """The cab for a request at ``floor`` going ``direction``, or None.
 
-    Nearest eligible cab in floors (F-DSP-04); ties go to an idle cab
-    (F-DSP-05), then to the cab that has travelled least (F-DSP-31), then
-    to the lowest cab ID, the DEFAULT REQUEST ELEVATOR (F-DSP-06).
+    Nearest eligible cab in floors (F-DSP-04); ties go to the cab that has
+    travelled least (F-DSP-31), then to an idle cab (F-DSP-05), then to the
+    lowest cab ID, the DEFAULT REQUEST ELEVATOR (F-DSP-06). F-DSP-05 and
+    F-DSP-06 therefore decide only between equal counters.
 
     ``travelled`` maps a cab ID to the floors it has travelled in the
     current wear period; without it every cab counts as equal and the rule
     is exactly F-DSP-04 to F-DSP-06. ``detour_limit`` is given only while
     wear balancing is active (F-DSP-32): the least-travelled eligible cab
-    at most ``detour_limit`` floors farther than the nearest is chosen.
+    at most ``detour_limit`` floors farther than the nearest is chosen,
+    and distance, idle and cab ID break ties between equal counters.
     """
     assignments = assignments or {}
     travelled = travelled or {}
@@ -224,17 +227,17 @@ def select_cab(
         idle, _, _ = _motion(view, assigned)
         candidates.append((
             floor_distance(view.floor, floor),
-            0 if idle else 1,
             travelled.get(view.cab_id, 0),
+            0 if idle else 1,
             view.cab_id,
         ))
     if not candidates:
         return None
     if detour_limit is None:
-        return min(candidates)[3]                   # F-DSP-04, -05, -31, -06
+        return min(candidates)[3]                   # F-DSP-04, -31, -05, -06
     nearest = min(distance for distance, _, _, _ in candidates)
     within = [c for c in candidates if c[0] <= nearest + detour_limit]
-    return min(within, key=lambda c: (c[2], c[0], c[1], c[3]))[3]   # F-DSP-32
+    return min(within, key=lambda c: (c[1], c[0], c[2], c[3]))[3]   # F-DSP-32
 
 
 # ======================================================================

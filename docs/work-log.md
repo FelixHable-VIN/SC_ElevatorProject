@@ -257,16 +257,21 @@ misses it: in seeded two-day runs the spread was 29.75 % (traffic via the
 lobby) and 4.14 % (Table 3.7 normal profile), mostly because F-DSP-06
 gives every tie to cab 1. New module `ec/wear.py` counts floors from the
 Floor Sensor reports; the controller routes them and hands the counters
-to the dispatcher. `select_cab` now breaks the last tie by the counter
-before the cab ID (F-DSP-31). When the spread reaches 1.5 % it switches
-to the least-travelled eligible cab within 4 extra floors until the
-spread is back at 1.0 % (F-DSP-32). Result: 0.36 % and 0.25 %, with the
-average wait up by 0.1 s and 0.4 s. Rejected: the note's literal rule
+to the dispatcher. `select_cab` now breaks every distance tie by the
+counter first, before the idle cab and the cab ID (F-DSP-31). When the
+spread reaches 1.5 % it switches to the least-travelled eligible cab
+within 4 extra floors until the spread is back at 1.0 % (F-DSP-32).
+Result: 0.06 % and 0.35 %, with the average wait up by 0.1 s and 0.5 s.
+Rejected: the note's literal rule
 (switch at 2 %, least-worn cab anywhere). It starts correcting only
 after the limit is broken and cost 17 % in average wait in our
-prototype. F-DSP-04 to F-DSP-06 are knowingly changed; the switch
-`WEAR_BALANCING_ENABLED` restores them. Questions 44 to 48; tests in
-`tests/test_wear.py`.
+prototype. F-DSP-04 to F-DSP-06 are knowingly changed: F-DSP-05 and
+F-DSP-06 decide only between equal counters at all times, F-DSP-04 gives
+way only while balancing is on. All three go into section 3 of the review
+report; the switch `WEAR_BALANCING_ENABLED` restores them. Revised in
+review on 18 Nov: the counter moved ahead of the idle rule. N-WEAR-02 rests
+on a manual 31-day run; N-WEAR-03 is unverified. Questions 44 to 48; 49
+(cabs out of service) is open. Tests in `tests/test_wear.py`.
 
 ### Process
 
