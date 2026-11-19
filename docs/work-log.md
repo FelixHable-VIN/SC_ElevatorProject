@@ -39,6 +39,8 @@ full suite on every push and every PR; `main` has never been red.
 | 15 Nov | — | Dispatcher: cabs returning to service in one building-wide input are compared together (F-DSP-04, question 43); found with the live console | Do Dinh Phuc |
 | 15 Nov | #13 | WP-4 follow-up: access control tested end to end through the real cab and controller; reload authorization (D-25) in `access.py`, `controller.py`, `equipment.py`, `simulator.py`; review fixes | Minh Hien |
 | 17 Nov | — | Dispatcher: a cab leaving service while it held several calls tripped an assertion (F-DSP-14); found from the GUI ("three calls, then a power cut") | Do Dinh Phuc |
+| 19 Nov | — | GUI: staff reset and backup power looked dead in the advanced view. Both work as specified (building reset releases only a fire override, F-FIR-08; backup evacuation is the D-7 gap), but nothing on screen said so. The caption now gives the EC's answer, power buttons follow main lost → backup → restored, backup power has a pill | Do Dinh Phuc |
+| 19 Nov | — | GUI for wear balancing (N-WEAR, F-DSP-31/32): counters, spread and mode in the live console, each assignment explained (`ui/wear_watch.py`), uneven-wear start, replay scenario 13 | Do Dinh Phuc |
 | 17 Nov | — | GUI feedback from Minh Hien: collapsible sections, narrower shafts with the elevators beside them, goods elevator moves (UC-04), jammed door, *Fix* on each out-of-service card, errors reported instead of a dropped connection | Do Dinh Phuc |
 
 ### State at 13 Nov (evening)
@@ -129,7 +131,7 @@ Stop, faults, sensor signals, mode keys, the system key, staff reset,
 the fire alarm and power events can be operated at any time. Rule 1
 holds because the browser only *asks* for simulated time to pass and the
 server never reads a clock; rule 2 holds because nothing in `ec/` knows
-the console exists. The replay stays, as the safe demo path: twelve
+the console exists. The replay stays, as the safe demo path: twelve (now thirteen, with wear balancing)
 recorded scenarios now cover every use case, UC-16 included as a
 declared gap. Event-log records are mirrored into the trace as `EC`
 entries, so the viewer shows decisions taken inside the EC (a cab

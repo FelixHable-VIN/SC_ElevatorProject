@@ -21,7 +21,12 @@ not.
 
 from __future__ import annotations
 
-from datetime import datetime
+import json
+import shutil
+import tempfile
+import weakref
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 from ec.access import compute_checksum
@@ -38,6 +43,12 @@ STAFF_CARD = "5A1F0001"
 
 #: Simulated start: a Tuesday morning, outside any rush-hour window.
 START = datetime(2026, 11, 17, 10, 0, 0)
+
+#: Floors travelled per cab three weeks into a wear period (N-WEAR-01), as
+#: after a stretch with wear balancing switched off: cab 1 well ahead,
+#: cab 4 just behind cab 3. The spread over cabs 1 to 4 is 3.3 %, above
+#: WEAR_BALANCE_TRIGGER, so F-DSP-32 switches on at the first call.
+UNEVEN_WEAR: Dict[int, int] = {1: 6420, 2: 6205, 3: 6330, 4: 6290, 5: 910}
 
 #: Validity period wide enough for any simulated start date.
 _VALID_FROM = "2020-01-01T00:00:00"
@@ -71,17 +82,22 @@ class DemoSystem:
         config: Optional[Config] = None,
         *,
         turn_on: bool = True,
+        wear: Optional[Dict[int, int]] = None,
+        wear_days: int = 21,
     ) -> None:
         self.config = config or Config.load({"STAFF_CREDENTIAL_LIST": (STAFF_CARD,)})
         self.clock = SimulationClock(START)
         self.recorder = Recorder(self.clock)
         self.start_floors = dict(start_floors)
+        #: Called with (kind, detail, cab_id) after every event-log record.
+        self.listeners: List[Callable[[str, str, Optional[int]], None]] = []
         self.sim = EquipmentSimulator(
             self.clock, self.config, start_floors=self.start_floors, heartbeat=True
         )
         self.ec = ElevatorController(
             self.clock, self.recorder.wrap_equipment(self.sim), self.config,
             credential_table=credential_table(credentials),
+            wear_path=self._wear_file(wear, wear_days),
         )
         self._mirror_event_log()
         self.sim.set_observer(self.recorder.wrap_observer(self.ec))
@@ -89,6 +105,26 @@ class DemoSystem:
         self.run(0.5)                       # first status reports (N-SAF-08)
         if turn_on:
             self.sim.turn_power_key(True)   # F-SYS-01
+
+    def _wear_file(self, floors: Optional[Dict[int, int]], days: int) -> Optional[Path]:
+        """Counters as the EC stored them before a restart (N-WEAR-01).
+
+        A building that has run for ``days`` of its wear period: the EC
+        reads the file through its own ``wear_path``, exactly as after a
+        restart, and keeps writing to it. The folder lives as long as this
+        object.
+        """
+        if floors is None:
+            return None
+        folder = tempfile.mkdtemp(prefix="ec-wear-")
+        weakref.finalize(self, shutil.rmtree, folder, True)
+        path = Path(folder) / "wear.json"
+        path.write_text(json.dumps({
+            "period_start": (START - timedelta(days=days)).isoformat(),
+            "months_recorded": 0,
+            "floors": {str(c): n for c, n in floors.items()},
+        }), encoding="utf-8")
+        return path
 
     def _mirror_event_log(self) -> None:
         """Copy every event-log record into the trace as an ``EC`` entry.
@@ -103,6 +139,8 @@ class DemoSystem:
                      source: str = "ec"):
             record = append(kind, detail, cab_id, source)
             self.recorder.record("EC", kind, (cab_id, detail, source), {})
+            for listen in self.listeners:
+                listen(kind, detail, cab_id)
             return record
 
         log.append = mirrored               # type: ignore[method-assign]
