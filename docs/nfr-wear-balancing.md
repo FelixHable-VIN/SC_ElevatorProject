@@ -3,8 +3,8 @@
 Not part of the Group 1 SRS. It reached the team as a note for a new
 NFR. This page holds its wording, the IDs we gave it, how we read it, how
 it is built and the evidence for it, including what is not yet verified.
-The interpretations we had to choose are items 44 to 48 of
-`docs/open-questions.md`; item 49 (cabs out of service) is still open.
+The interpretations we had to choose are items 44 to 49 of
+`docs/open-questions.md`.
 
 ## The note as received
 
@@ -28,14 +28,15 @@ The interpretations we had to choose are items 44 to 48 of
 | N-WEAR-03 | The same spread shall not exceed 5 % at the end of the six-month period. | The `WEAR_COUNTERS_RESET` record shows a spread ≤ 5 %. | **Unverified.** No test and no six-month run. |
 | N-WEAR-04 | The counters shall restart from zero every `WEAR_RESET_MONTHS` (6) calendar months. | Six months after the period start every counter reads 0 and the reset is logged. | `test_n_wear_04_*` |
 | F-DSP-31 (ours) | When several eligible cabs are at the same smallest distance, the cab with the smallest counter wins. The idle cab (F-DSP-05) and then the lowest cab ID (F-DSP-06) decide only between equal counters. | Cab 2 serving and idle cab 3 at the same distance, cab 3 has travelled more: cab 2 is assigned. Cabs 1 and 3 idle at the same distance, cab 1 has travelled more: cab 3 is assigned. | `test_f_dsp_31_*` |
-| F-DSP-32 (ours) | While the spread is too large, the eligible cab with the smallest counter at most `WEAR_DETOUR_LIMIT` floors farther than the nearest wins. The mode switches on at `WEAR_BALANCE_TRIGGER` and off at `WEAR_BALANCE_RELEASE`. | Spread 4 %, cab 3 one floor farther and least travelled: cab 3 is assigned. | `test_f_dsp_32_*` |
+| F-DSP-32 (ours) | While the spread between the passenger cabs in service is too large, the eligible cab with the smallest counter at most `WEAR_DETOUR_LIMIT` floors farther than the nearest wins. The mode switches on at `WEAR_BALANCE_TRIGGER` and off at `WEAR_BALANCE_RELEASE`. | Spread 4 %, cab 3 one floor farther and least travelled: cab 3 is assigned. | `test_f_dsp_32_*` |
 
 ## The hierarchy as built
 
 ```
 1. eligibility (rule 1, F-DSP-02/08/09/12)       never relaxed for wear
 2. balancing mode on?  (spread >= TRIGGER, off at <= RELEASE,
-                        never before WEAR_MIN_FLOORS)
+                        never before WEAR_MIN_FLOORS; both over the
+                        passenger cabs in service only, question 49)
       yes -> least travelled within nearest + WEAR_DETOUR_LIMIT    F-DSP-32
              (ties: nearest, idle, lowest cab ID)
       no  -> nearest (F-DSP-04), least travelled (F-DSP-31),
@@ -65,6 +66,20 @@ things, each for a reason we found while prototyping:
 
 `WEAR_BALANCING_ENABLED = False` restores F-DSP-04 to F-DSP-06 exactly.
 
+Two more rules cover a passenger cab that is out of service for a long
+time (question 49):
+
+- **The mode is decided from the cabs in service.** A cab that stands
+  still stops its counter; counted in the mode decision, it would keep
+  balancing on for as long as it is out. The on/off decision therefore
+  uses only the passenger cabs whose view is `in_service`, and with fewer
+  than two of them balancing is off. The ranking still uses the real
+  counters, so a returning cab is caught up within the 4-floor bound.
+- **A breach reaches staff.** The month-end and period-end records still
+  cover all four passenger cabs. When the spread at a month end is above
+  2 %, or at the period end above 5 %, `wear.py` writes
+  `WEAR_LIMIT_EXCEEDED` and the event log sends it as a staff alert.
+
 ## Effect on the SRS
 
 | SRS requirement | Effect |
@@ -75,6 +90,7 @@ things, each for a reason we found while prototyping:
 | All three | Deliberate changes, made for this NFR. They must be declared in section 3 of the review report (`docs/srs-review.md`). `WEAR_BALANCING_ENABLED = False` restores all three exactly. |
 | F-DSP-01, F-DSP-25 | Unaffected: wear only chooses among eligible cabs and never delays an assignment. |
 | N-PERF-05 | See the evidence below: the average wait changes by well under a second. |
+| Table 5, staff alerts | A new reason for an alert: a wear limit broken at a month end or the period end. Ours, for this NFR; declared in section 3 of the review report. |
 
 ## Parameters (`ec/config.py`)
 
@@ -89,9 +105,13 @@ things, each for a reason we found while prototyping:
 
 ## Where it lives
 
-- `ec/wear.py` measures: counters, month ends, the reset, storage.
+- `ec/wear.py` measures: counters, month ends, the reset, storage, and
+  a `WEAR_LIMIT_EXCEEDED` record when a limit is broken.
 - `ec/dispatcher.py` decides: `select_cab(..., travelled, detour_limit)`
-  and the on/off mode in `Dispatcher._wear_picture`.
+  and the on/off mode in `Dispatcher._wear_picture`, from the cabs in
+  service.
+- `ec/eventlog.py` sends every `WEAR_LIMIT_EXCEEDED` record as a staff
+  alert (`STAFF_ALERT_KINDS`).
 - `ec/controller.py` wires it: the wear meter hears every Floor Sensor
   report before the cab, and the dispatcher reads its counters. The
   controller gains an optional `wear_path` so the counters survive a
@@ -154,5 +174,9 @@ together. No passenger gave up in either run.
   limit to hold, because it applies to the same cumulative spread as the
   2 % limit, but that is an expectation, not a measurement.
 - **Every cab stays in service in these runs.** A passenger cab out of
-  service for days stops its counter. Both limits can then be broken and
-  no staff alert is sent (question 49, open).
+  service for days stops its counter, and the others pull ahead. Balancing
+  then switches off rather than chasing a gap it cannot close, so the limit
+  can still be broken; when it is, staff now get an alert at that month
+  end or period end (question 49). Once the cab returns it is caught up
+  within the 4-floor bound. No long run with a cab out of service has been
+  done, so how quickly it catches up is not measured.

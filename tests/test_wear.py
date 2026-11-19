@@ -20,12 +20,13 @@ N-WEAR-03 is unverified. Both are stated in ``docs/nfr-wear-balancing.md``.
 
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 from ec.clock import SimulationClock
 from ec.config import Config, ConfigurationError
+from ec.controller import ElevatorController
 from ec.dispatcher import Dispatcher, select_cab
 from ec.signals import Direction
 from ec.simulator import EquipmentSimulator
@@ -36,6 +37,17 @@ from tests.test_dispatcher import FULL, StubCab, view
 UP, DOWN = Direction.UP, Direction.DOWN
 DAY = 86400.0
 START = datetime(2026, 1, 15, 8, 0, 0)
+
+
+def travel(meter, cab_id, floors):
+    """Floor reports that add ``floors`` to a cab that has not moved yet."""
+    meter.on_floor_reached(cab_id, 1)          # first report: position only
+    here = 1
+    while floors > 0:
+        step = min(floors, 20)
+        here = here + step if here == 1 else here - step
+        meter.on_floor_reached(cab_id, here)
+        floors -= step
 
 
 # ======================================================================
@@ -319,6 +331,42 @@ class TestBalancingMode(unittest.TestCase):
         self.assertEqual(self.press(7, UP), 1, "F-DSP-06: lowest cab ID")
         self.assertFalse(self.dispatcher.wear_balancing)
 
+    # question 49: cabs out of service ---------------------------------
+
+    def test_decision_q49_a_cab_out_of_service_and_far_behind_keeps_balancing_off(self):
+        """Over all four cabs the spread would be 50 %; over cabs 1 to 3,
+        the ones in service, it is 0.8 %, below the release threshold."""
+        self.cabs[4].in_service = False
+        self.counters(1000, 995, 992, 500)
+        for floor in (5, 6, 7):
+            self.press(floor, UP)
+            self.assertFalse(self.dispatcher.wear_balancing)
+        self.assertNotIn("WEAR_BALANCING_ON", self.kinds())
+
+    def test_decision_q49_a_returning_cab_counts_again_in_the_mode_decision(self):
+        self.counters(1000, 995, 992, 500)
+        self.press(5, UP)
+        self.assertTrue(self.dispatcher.wear_balancing, "cab 4 is far behind")
+        self.cabs[4].in_service = False
+        self.press(6, UP)
+        self.assertFalse(self.dispatcher.wear_balancing, "cab 4 left service")
+        off = [detail for kind, detail in self.events if kind == "WEAR_BALANCING_OFF"]
+        self.assertIn("not in service: cab 4", off[-1])
+        self.cabs[4].in_service = True
+        self.assertEqual(self.press(7, UP), 4,
+                         "back in service and least travelled: the real counter ranks")
+        self.assertTrue(self.dispatcher.wear_balancing)
+        self.assertEqual(self.kinds().count("WEAR_BALANCING_ON"), 2)
+
+    def test_decision_q49_with_fewer_than_two_cabs_in_service_balancing_is_off(self):
+        self.counters(1000, 995, 992, 500)
+        self.press(5, UP)
+        self.assertTrue(self.dispatcher.wear_balancing)
+        for cab_id in (2, 3, 4):
+            self.cabs[cab_id].in_service = False
+        self.press(6, UP)
+        self.assertFalse(self.dispatcher.wear_balancing)
+
     def test_f_dsp_31_disabled_by_configuration_restores_the_idle_tie_break(self):
         """Example 2 (3.2.2.5) with idle cab 3 far more travelled than cab 2:
         with wear balancing off, F-DSP-05 gives cab 3."""
@@ -329,6 +377,58 @@ class TestBalancingMode(unittest.TestCase):
         self.cabs[1].in_service = self.cabs[4].in_service = False
         self.counters(0, 100, 5000, 0)
         self.assertEqual(self.press(10, UP), 3, "F-DSP-05: idle cab")
+
+
+# ======================================================================
+# question 49: a staff alert when a limit is broken, through the whole EC
+# ======================================================================
+
+class TestStaffAlertOnABreach(unittest.TestCase):
+    """An earlier run stores the counters; the EC starts after a month end
+    or the period end and notices it on the first query. The alert reaches
+    the simulator's staff alert channel through the event log."""
+
+    def alerts_after(self, floors, days):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "wear.json"
+        config = Config()
+        earlier = WearMeter(SimulationClock(START), config, path=path)
+        for cab_id, count in zip((1, 2, 3, 4), floors):
+            travel(earlier, cab_id, count)
+        clock = SimulationClock(START + timedelta(days=days))
+        self.sim = EquipmentSimulator(clock, config, heartbeat=False)
+        self.ec = ElevatorController(clock, self.sim, config,
+                                     wear_path=path, export_log=False)
+        self.ec.wear.distances()
+        return [a for a in self.sim.staff_alerts if "wear balancing" in a]
+
+    def test_decision_q49_month_end_spread_above_2_percent_alerts_staff(self):
+        alerts = self.alerts_after((1000, 990, 985, 975), days=31)    # 2.5 %
+        self.assertEqual(len(alerts), 1)
+        for part in ("N-WEAR-02", "wear period 2026-01-15 to 2026-07-15",
+                     "month 1 of 6", "cab 1 1000", "cab 4 975",
+                     "spread 2.50%", "above the 2% limit"):
+            self.assertIn(part, alerts[0])
+        self.assertEqual(len(self.ec.log.find("WEAR_LIMIT_EXCEEDED")), 1)
+
+    def test_decision_q49_month_end_spread_at_2_percent_sends_no_alert(self):
+        self.assertEqual(self.alerts_after((1000, 990, 985, 980), days=31), [])
+        self.assertIn("spread 2.00%", self.ec.log.find("WEAR_MONTH_END")[0].detail)
+
+    def test_decision_q49_period_end_spread_above_5_percent_alerts_staff(self):
+        alerts = self.alerts_after((1000, 990, 970, 940), days=182)   # 6 %
+        period_end = [a for a in alerts if "N-WEAR-03" in a]
+        self.assertEqual(len(period_end), 1)
+        self.assertIn("end of the period", period_end[0])
+        self.assertIn("spread 6.00%", period_end[0])
+        self.assertIn("above the 5% limit", period_end[0])
+        self.assertEqual(len(alerts) - len(period_end), 5, "and months 1 to 5 above 2 %")
+
+    def test_decision_q49_period_end_spread_at_5_percent_sends_no_period_alert(self):
+        alerts = self.alerts_after((1000, 990, 970, 950), days=182)   # 5 %
+        self.assertEqual([a for a in alerts if "N-WEAR-03" in a], [])
+        self.assertIn("spread 5.00%", self.ec.log.find("WEAR_COUNTERS_RESET")[0].detail)
 
 
 # ======================================================================

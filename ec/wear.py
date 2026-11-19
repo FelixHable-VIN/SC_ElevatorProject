@@ -3,7 +3,7 @@
 The wear-balancing requirement is not part of the Group 1 SRS; it came to
 us as a new non-functional requirement. Its wording, the IDs we gave it
 and every interpretation we had to choose are in
-``docs/nfr-wear-balancing.md`` and items 44 to 48 of
+``docs/nfr-wear-balancing.md`` and items 44 to 49 of
 ``docs/open-questions.md``.
 
 This module **measures**; it decides nothing. The dispatcher reads the
@@ -20,6 +20,10 @@ counters and decides which cab serves a hall call (F-DSP-31, F-DSP-32).
 * At each month end, and at the end of the period, the counters and their
   spread go into the event log. That record is the evidence for N-WEAR-02
   and N-WEAR-03.
+* A spread above the limit at that moment (2 % at a month end, 5 % at the
+  period end) is recorded as ``WEAR_LIMIT_EXCEEDED``. The event log turns
+  that record into a staff alert; this module sends nothing itself
+  (question 49).
 * With a ``path`` the counters survive a restart, as the event log does.
 
 Period ends are noticed lazily, on the next floor report or query after
@@ -39,6 +43,11 @@ from typing import Callable, Dict, Iterable, Optional, Union
 from .clock import SimulationClock
 from .config import Config
 from .signals import CabStatus
+
+#: N-WEAR-02: the spread allowed at each month end of the wear period.
+MONTH_END_LIMIT = 0.02
+#: N-WEAR-03: the spread allowed at the end of the wear period.
+PERIOD_END_LIMIT = 0.05
 
 
 def relative_spread(distances: Iterable[float]) -> float:
@@ -133,9 +142,7 @@ class WearMeter:
     def spread(self) -> float:
         """Relative spread over the passenger cabs only (question 44)."""
         self._roll_over()
-        return relative_spread(
-            self._floors[c] for c in self.config.PASSENGER_CAB_IDS
-            if c in self._floors)
+        return self._passenger_spread()
 
     @property
     def period_end(self) -> datetime:
@@ -152,8 +159,9 @@ class WearMeter:
             upcoming = self._months_recorded + 1
             if upcoming < months and now >= add_months(self.period_start, upcoming):
                 self._months_recorded = upcoming
-                self._on_event("WEAR_MONTH_END",
-                               f"month {upcoming} of {months}: {self._describe()}")
+                moment = f"month {upcoming} of {months}"
+                self._on_event("WEAR_MONTH_END", f"{moment}: {self._describe()}")
+                self._check_limit(moment, MONTH_END_LIMIT, "N-WEAR-02")
                 self._save()
                 continue
             end = self.period_end
@@ -162,6 +170,7 @@ class WearMeter:
                     "WEAR_COUNTERS_RESET",
                     f"period {self.period_start:%Y-%m-%d} to {end:%Y-%m-%d} "
                     f"ended: {self._describe()}")
+                self._check_limit("end of the period", PERIOD_END_LIMIT, "N-WEAR-03")
                 self._floors = {c: 0 for c in self._floors}
                 self.period_start = end
                 self._months_recorded = 0
@@ -169,11 +178,24 @@ class WearMeter:
                 continue
             return
 
+    def _check_limit(self, moment: str, limit: float, requirement: str) -> None:
+        """Question 49: record a spread above ``limit``. Only measured here;
+        the event log raises the staff alert."""
+        if self._passenger_spread() > limit:
+            self._on_event(
+                "WEAR_LIMIT_EXCEEDED",
+                f"{requirement}: wear period {self.period_start:%Y-%m-%d} to "
+                f"{self.period_end:%Y-%m-%d}, {moment}: {self._describe()}, "
+                f"above the {limit:.0%} limit")
+
+    def _passenger_spread(self) -> float:
+        return relative_spread(
+            self._floors.get(c, 0) for c in self.config.PASSENGER_CAB_IDS)
+
     def _describe(self) -> str:
-        passenger = self.config.PASSENGER_CAB_IDS
-        counts = ", ".join(f"cab {c} {self._floors.get(c, 0)}" for c in passenger)
-        spread = relative_spread(self._floors.get(c, 0) for c in passenger)
-        return f"{counts} floors; spread {spread:.2%}"
+        counts = ", ".join(f"cab {c} {self._floors.get(c, 0)}"
+                           for c in self.config.PASSENGER_CAB_IDS)
+        return f"{counts} floors; spread {self._passenger_spread():.2%}"
 
     # ==================================================================
     # storage

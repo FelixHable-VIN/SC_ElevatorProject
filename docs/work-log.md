@@ -272,8 +272,14 @@ F-DSP-06 decide only between equal counters at all times, F-DSP-04 gives
 way only while balancing is on. All three go into section 3 of the review
 report; the switch `WEAR_BALANCING_ENABLED` restores them. Revised in
 review on 18 Nov: the counter moved ahead of the idle rule. N-WEAR-02 rests
-on a manual 31-day run; N-WEAR-03 is unverified. Questions 44 to 48; 49
-(cabs out of service) is open. Tests in `tests/test_wear.py`.
+on a manual 31-day run; N-WEAR-03 is unverified. A passenger cab out of
+service for days (question 49, decided in review on 19 Nov): the on/off
+mode is decided from the cabs in service only, so balancing no longer
+stays on while one cab stands still, and a spread above 2 % at a month end
+or 5 % at the period end is sent to staff as an alert through the event
+log. Rejected: steering a returning cab by an adjusted counter, and
+excusing the time out of service, which would change the requirement.
+Questions 44 to 49; tests in `tests/test_wear.py`.
 
 ### Process
 

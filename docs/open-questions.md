@@ -878,13 +878,13 @@ the idle cab, so F-DSP-05 held whenever balancing was off. Verified by
 `test_decision_q48_trigger_at_or_above_the_limit_is_a_configuration_error`
 and the `test_f_dsp_31_*` and `test_f_dsp_32_*` tests.
 
-## 49. A passenger cab that stands still for a long time (open)
+## 49. A passenger cab that stands still for a long time
 
 The spread is taken over all four passenger cabs (question 44). A cab
 that is out of service for days, for example with a fault waiting for
 repair, held in HOLD or under maintenance, travels no floors while the
 other three keep counting. Neither the note nor questions 44 to 48 say
-what should happen then. With the code as it stands:
+what should happen then. With the first version of the code:
 
 1. **Balancing stays on for as long as the cab is out.** The cab that is
    out has the lowest counter, so the spread stays above `WEAR_BALANCE_TRIGGER`.
@@ -928,6 +928,37 @@ service, and what should staff be told?
 
 A and B can be combined; C and D change what the NFR measures.
 
-*Decision:* open. Raised in review on 18 Nov. No option is implemented;
-until one is agreed, the behaviour above stands and
-`docs/nfr-wear-balancing.md` lists it as a known gap.
+*Our decision (review, 19 Nov):* A and B together.
+
+- **A.** All four passenger cabs are still counted. When a
+  `WEAR_MONTH_END` spread is above 2 % (N-WEAR-02) or the
+  `WEAR_COUNTERS_RESET` spread is above 5 % (N-WEAR-03), `wear.py` also
+  writes a `WEAR_LIMIT_EXCEEDED` record giving the period, the counters and
+  the spread. The event log sends every such record as a staff alert
+  through `send_staff_alert`, the way it raises its own alerts, so
+  `wear.py` still only measures. A spread exactly at the limit is not a
+  breach. This adds an alert reason that Table 5 does not list; it belongs
+  to the new NFR and is declared in section 3 of the review report.
+- **B.** `Dispatcher._wear_picture` decides the F-DSP-32 on/off mode from
+  the passenger cabs whose view is `in_service`, the flag eligibility
+  already uses (F-DSP-02, F-DSP-12), so "out of service" needs no new
+  definition. With fewer than two passenger cabs in service, balancing is
+  off. `WEAR_MIN_FLOORS` is part of that decision and is applied to the
+  same cabs: the busiest cab in service must have travelled that far.
+- **Unchanged:** the month-end and period-end records, and the alert, use
+  all four cabs, so what N-WEAR-02 and N-WEAR-03 measure stays as it is.
+  F-DSP-31 and F-DSP-32 rank by the real counters, so a returning cab is
+  still caught up within the 4-floor bound (effect 3 above). That is what
+  the NFR asks for, and we accept it.
+
+This removes effects 1 and 2: balancing switches off while a cab is out,
+and a breach reaches staff. Rejected: C, because the dispatcher would
+steer by other numbers than the ones the limit is measured on; D, because
+it changes the requirement, which is not ours to do. Verified by
+`test_decision_q49_month_end_spread_above_2_percent_alerts_staff`,
+`test_decision_q49_month_end_spread_at_2_percent_sends_no_alert`,
+`test_decision_q49_period_end_spread_above_5_percent_alerts_staff`,
+`test_decision_q49_period_end_spread_at_5_percent_sends_no_period_alert`,
+`test_decision_q49_a_cab_out_of_service_and_far_behind_keeps_balancing_off`,
+`test_decision_q49_a_returning_cab_counts_again_in_the_mode_decision` and
+`test_decision_q49_with_fewer_than_two_cabs_in_service_balancing_is_off`.

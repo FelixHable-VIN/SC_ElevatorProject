@@ -13,10 +13,11 @@ N-WEAR-02/03, ``docs/nfr-wear-balancing.md``) sits on top of policy rules
   has travelled least in the current wear period wins. The idle cab
   (F-DSP-05) and then the lowest cab ID (F-DSP-06) decide only between
   equal counters (F-DSP-31).
-* **Only while the passenger cabs' counters are too far apart:** the
-  least-travelled eligible cab at most ``WEAR_DETOUR_LIMIT`` floors
-  farther than the nearest wins (F-DSP-32). The mode switches on at
-  ``WEAR_BALANCE_TRIGGER`` and off at ``WEAR_BALANCE_RELEASE``.
+* **Only while the counters of the passenger cabs in service are too far
+  apart:** the least-travelled eligible cab at most ``WEAR_DETOUR_LIMIT``
+  floors farther than the nearest wins (F-DSP-32). The mode switches on
+  at ``WEAR_BALANCE_TRIGGER`` and off at ``WEAR_BALANCE_RELEASE``. A cab
+  out of service is left out of that decision (question 49).
 
 Eligibility (rule 1) is never relaxed for wear, and wear never leaves a
 request waiting while an eligible cab exists. ``WEAR_BALANCING_ENABLED =
@@ -490,11 +491,12 @@ class Dispatcher:
         for request in self.unassigned_requests():          # F-DSP-03
             if request.assigned_cab is not None:
                 continue            # assigned by a nested state change
-            travelled = self._wear_picture()
+            views = self._passenger_views()
+            travelled = self._wear_picture(views)
             cab_id = select_cab(
                 request.floor,
                 request.direction,
-                self._passenger_views(),
+                views,
                 self.config.FULL_LOAD_THRESHOLD,
                 self._assignments(),
                 travelled=travelled,
@@ -553,7 +555,7 @@ class Dispatcher:
             return floor > self.config.BOTTOM_FLOOR
         return False
 
-    def _wear_picture(self) -> Optional[Dict[int, int]]:
+    def _wear_picture(self, views: List[CabView]) -> Optional[Dict[int, int]]:
         """Floors travelled per passenger cab, and the balancing mode.
 
         F-DSP-32: balancing switches on when the relative spread reaches
@@ -563,13 +565,25 @@ class Dispatcher:
         flapping. Before the busiest cab has travelled WEAR_MIN_FLOORS a
         single trip moves the percentage by tens of points, so balancing
         stays off (question 48).
+
+        Question 49: the mode is decided from the passenger cabs in service
+        only, the same ``in_service`` flag eligibility uses (F-DSP-02,
+        F-DSP-12). A cab that stands still for days would otherwise keep the
+        spread above the trigger, and balancing would never switch off.
+        With fewer than two cabs in service there is nothing to balance.
+        The counters returned are those of every passenger cab: F-DSP-31
+        and F-DSP-32 rank by the real ones, so a returning cab is caught up
+        within WEAR_DETOUR_LIMIT.
         """
         if self._travelled is None or not self.config.WEAR_BALANCING_ENABLED:
             return None
         counters = self._travelled()
         travelled = {c: counters.get(c, 0) for c in self.config.PASSENGER_CAB_IDS}
-        spread = relative_spread(travelled.values())
-        if max(travelled.values(), default=0) < self.config.WEAR_MIN_FLOORS:
+        in_service = {v.cab_id: travelled[v.cab_id] for v in views
+                      if v.in_service and v.cab_id in travelled}
+        spread = relative_spread(in_service.values())
+        if (len(in_service) < 2
+                or max(in_service.values()) < self.config.WEAR_MIN_FLOORS):
             balancing = False
         elif self.wear_balancing:
             balancing = spread > self.config.WEAR_BALANCE_RELEASE
@@ -577,10 +591,13 @@ class Dispatcher:
             balancing = spread >= self.config.WEAR_BALANCE_TRIGGER
         if balancing != self.wear_balancing:
             self.wear_balancing = balancing
-            counts = ", ".join(f"cab {c} {n}" for c, n in travelled.items())
+            counts = ", ".join(f"cab {c} {n}" for c, n in in_service.items())
+            left_out = [f"cab {c}" for c in travelled if c not in in_service]
+            note = f"; not in service: {', '.join(left_out)}" if left_out else ""
             self._on_event(
                 "WEAR_BALANCING_ON" if balancing else "WEAR_BALANCING_OFF",
-                f"spread {spread:.2%} ({counts} floors)",
+                f"spread {spread:.2%} over the cabs in service "
+                f"({counts or 'none'} floors){note}",
             )
         return travelled
 
