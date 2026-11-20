@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 
 from ec.dispatcher import select_cab
 from ec.signals import floor_distance, floor_label
+from ec.wear import relative_spread
 
 from .demo_system import DemoSystem
 
@@ -37,11 +38,19 @@ class WearWatch:
     def status(self) -> Dict[str, object]:
         ec, config = self.system.ec, self.system.config
         floors = ec.wear.distances()
+        # Question 49: balancing mode is decided over the passenger cabs in
+        # service only, with the in_service flag eligibility uses. The
+        # month-end limit still counts every passenger cab.
+        in_service = [v.cab_id for v in ec.dispatcher._passenger_views() if v.in_service]
+        deciding = [floors.get(c, 0) for c in in_service]
         return {
             "enabled": config.WEAR_BALANCING_ENABLED,
             "balancing": ec.dispatcher.wear_balancing,
             "floors": {str(c): floors.get(c, 0) for c in config.ALL_CAB_IDS},
             "passenger_cabs": list(config.PASSENGER_CAB_IDS),
+            "in_service": in_service,
+            "decision_spread": round(relative_spread(deciding), 5),
+            "decision_max": max(deciding, default=0),
             "spread": round(ec.wear.spread(), 5),
             "limit": 0.02,                                   # N-WEAR-02
             "trigger": config.WEAR_BALANCE_TRIGGER,

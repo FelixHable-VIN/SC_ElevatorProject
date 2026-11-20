@@ -229,6 +229,8 @@ body.live:not(.simple) .simple-only { display: none !important; }
 .gauge .fill { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
 .gauge.warn .fill { background: var(--warn); }
 .gauge.bad .fill { background: var(--bad); }
+.gauge.early .fill { background: var(--line-strong); }
+.wearmode .aside { display: inline-block; margin-top: 4px; color: var(--text-2); }
 .gauge i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text-3); }
 .gauge i.lim { background: var(--bad); }
 .gaugekey { position: relative; height: 14px; font-size: 10.5px; color: var(--text-3); margin-top: -6px; }
@@ -628,8 +630,7 @@ function buildStatic() {
   let html = `<div class="head"><div></div><div style="text-align:left;padding-left:4px">${simple ? "call" : "landing"}</div>`;
   for (const c of trace.cabs) {
     const name = simple ? (c === trace.goods_cab ? `${c} goods` : `${c}`) : (c === trace.goods_cab ? `cab ${c} · goods` : `cab ${c}`);
-    const meter = !simple ? "" : c === trace.goods_cab
-      ? `<span class="ut" title="The goods elevator is not part of wear balancing">not balanced</span>`
+    const meter = !simple || c === trace.goods_cab ? ""      // goods: outside balancing (DEC-02, q44)
       : `<span class="usage" id="wu${c}"><i></i></span><span class="ut" id="wt${c}"></span>`;
     html += `<div class="${c === trace.goods_cab ? "goods" : ""}"${simple ? ` title="elevator ${c}"` : ""}>${name}${meter}</div>`;
   }
@@ -764,7 +765,7 @@ function render() {
       cards.push([c, `<div class="top"><span class="name">elevator ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
         <div class="disp">floor ${escapeHtml(where)}</div>
         <div class="meta">${out ? `<span style="color:var(--bad)">${escapeHtml(doing)}</span>` : doing} · ${inside}${blocked}</div>
-        <div class="wear">⚖ ${st.wear ? st.wear.floors[c].toLocaleString("en") : 0} floors travelled${c === trace.goods_cab ? " (not balanced)" : leastUsed(st.wear, c) ? ` · <b style="color:var(--ok)">least used</b>` : ""}</div>${msg}${fix}`]);
+        ${c === trace.goods_cab ? "" : `<div class="wear">⚖ ${st.wear ? st.wear.floors[c].toLocaleString("en") : 0} floors travelled${leastUsed(st.wear, c) ? ` · <b style="color:var(--ok)">least used</b>` : ""}</div>`}${msg}${fix}`]);
       continue;
     }
     cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
@@ -1137,25 +1138,42 @@ function renderWear(w) {
     const label = even ? (max ? "even" : "0 floors") : v === min ? "least used" : `+${(v - min).toLocaleString("en")}`;
     if (txt.textContent !== label) txt.textContent = label;
   }
-  const scale = 0.025;                                   // the gauge shows 0 to 2.5 %
+  // The gauge shows what the dispatcher decides on: the spread over the
+  // passenger elevators in service (question 49), on a 0 to 2.5 % scale.
+  const scale = 0.025, spread = w.decision_spread;
+  const early = w.enabled && w.decision_max < w.min_floors;   // question 48
   const g = $("wearGauge");
-  g.querySelector(".fill").style.width = Math.min(100, 100 * w.spread / scale) + "%";
+  g.querySelector(".fill").style.width = early ? "0%" : Math.min(100, 100 * spread / scale) + "%";
+  g.title = early ? `Empty until the busiest elevator in service has travelled ${w.min_floors} floors` : `spread ${pct(spread)}`;
   g.querySelector(".rel").style.left = (100 * w.release / scale) + "%";
   g.querySelector(".trg").style.left = (100 * w.trigger / scale) + "%";
   g.querySelector(".lim").style.left = (100 * w.limit / scale) + "%";
-  g.classList.toggle("bad", w.spread > w.limit);
-  g.classList.toggle("warn", w.spread <= w.limit && w.spread >= w.trigger);
+  g.classList.toggle("early", early);
+  g.classList.toggle("bad", !early && spread > w.limit);
+  g.classList.toggle("warn", !early && spread <= w.limit && spread >= w.trigger);
   const key = g.nextElementSibling.children;
   key[1].style.left = (100 * w.release / scale) + "%"; key[2].style.left = (100 * w.trigger / scale) + "%"; key[3].style.left = (100 * w.limit / scale) + "%";
 
   let mode, on = false;
   if (!w.enabled) mode = "Balancing is <b>switched off</b>: the SRS rule only. The nearest elevator gets each call, and ties go to the lowest number (F-DSP-04 to F-DSP-06).";
-  else if (w.balancing) { on = true; mode = `Balancing is <b>on</b> (spread ${pct(w.spread)}): each call goes to the least-travelled elevator at most ${w.detour} floors farther than the nearest (F-DSP-32). It switches off at ${pct(w.release)}.`; }
-  else if (max < w.min_floors) mode = `Balancing is <b>off</b> until the busiest elevator has travelled ${w.min_floors} floors; before that one trip swings the percentage too much. Ties already go to the least-travelled elevator (F-DSP-31).`;
-  else if (w.spread >= w.trigger) mode = `The spread is ${pct(w.spread)}, so balancing <b>switches on at the next call</b> (F-DSP-32).`;
-  else mode = `Balancing is <b>off</b> (spread ${pct(w.spread)}, switches on at ${pct(w.trigger)}). The nearest elevator gets each call, and ties go to the least travelled (F-DSP-31).`;
+  else if (w.balancing) { on = true; mode = `Balancing is <b>on</b> (spread ${pct(spread)}): each call goes to the least-travelled elevator at most ${w.detour} floors farther than the nearest (F-DSP-32). It switches off at ${pct(w.release)}.`; }
+  else if (early) {
+    const live = w.in_service.map((c) => w.floors[c]), gap = Math.max(...live) - Math.min(...live);
+    mode =
+    `<b>Too early to balance:</b> the busiest elevator has travelled ${w.decision_max} of the ${w.min_floors} floors balancing waits for. ` +
+    (gap ? `With so few floors the percentage means little: ${pct(spread)} here is a difference of only ${gap} floor${gap === 1 ? "" : "s"}, and a single trip can swing it by many points. `
+         : "With so few floors the percentage means little: a single trip can swing it by many points. ") +
+    `Sending a farther elevator now would make people wait longer for nothing.<br>` +
+    `The 2 % limit is checked at the <b>end of each month</b>, when every elevator has travelled hundreds of thousands of floors, so the first ${w.min_floors} cannot decide it. ` +
+    `Meanwhile a tie, two elevators equally near, already goes to the least-travelled one (F-DSP-31).`;
+  } else if (spread >= w.trigger) mode = `The spread is ${pct(spread)}, so balancing <b>switches on at the next call</b> (F-DSP-32).`;
+  else mode = `Balancing is <b>off</b> (spread ${pct(spread)}, switches on at ${pct(w.trigger)}). The nearest elevator gets each call, and a tie goes to the least travelled (F-DSP-31).`;
+  const out = cabs.filter((c) => !w.in_service.includes(c));
+  if (w.enabled && out.length) mode += `<br><span class="aside">Elevator ${out.join(" and ")} ${out.length > 1 ? "are" : "is"} out of service and left out of this decision: one standing still would keep balancing on for days (question 49). The monthly 2 % check still counts ${out.length > 1 ? "them" : "it"}: ${pct(w.spread)} over all four.</span>`;
   $("wearMode").classList.toggle("on", on); setHtml("wearMode", mode);
-  setHtml("wearSum", !w.enabled ? "switched off · SRS rule only" : `spread ${pct(w.spread)} · balancing ${w.balancing ? "on" : "off"}`);
+  setHtml("wearSum", !w.enabled ? "switched off · SRS rule only"
+    : early ? `${w.decision_max} of ${w.min_floors} floors · too early to balance`
+    : `spread ${pct(spread)} · balancing ${w.balancing ? "on" : "off"}`);
   setHtml("wearTry", w.preset === "uneven" && !w.decisions.length
     ? "Try it: press <b>▲ on floor 2</b>. Elevator 1 is nearest, but elevator 2 has travelled less. Then press <b>▼ on floor 16</b>: elevators 3 and 4 are equally near, a tie."
     : "");

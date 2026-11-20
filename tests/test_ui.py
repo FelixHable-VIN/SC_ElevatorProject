@@ -609,6 +609,22 @@ class SimpleConsoleTest(unittest.TestCase):
         decision = self.call(16, "DOWN")              # cabs 3 and 4, both 4 floors away
         self.assertEqual((decision["cab"], decision["rule"]), (4, "F-DSP-31"))
 
+    def test_q49_a_cab_out_of_service_is_left_out_of_the_balancing_spread(self):
+        wear = self.wear_building()
+        self.assertEqual(wear["in_service"], [1, 2, 3, 4])
+        self.assertEqual(wear["decision_spread"], wear["spread"])
+        self.step(0.0, {"do": "fault", "cab": 2, "kind": "EQUIPMENT_FAULT"})
+        self.step(1.0)
+        wear = self.status()["wear"]
+        self.assertEqual(wear["in_service"], [1, 3, 4])
+        self.assertLess(wear["decision_spread"], wear["spread"])   # cab 2 is the least worn
+        self.assertEqual(wear["decision_max"], UNEVEN_WEAR[1])
+
+    def test_q48_a_new_building_is_too_early_to_balance(self):
+        wear = self.status()["wear"]
+        self.assertLess(wear["decision_max"], wear["min_floors"])
+        self.assertFalse(wear["balancing"])
+
     def test_a_new_building_starts_a_new_wear_period(self):
         wear = self.status()["wear"]
         self.assertEqual(set(wear["floors"].values()), {0})

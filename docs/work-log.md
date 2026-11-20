@@ -154,6 +154,14 @@ out of service until it is fixed, the second only reopens the door. A
 reported "cab stuck out of service after blocking and unblocking" could
 not be reproduced; a test now guards it.
 
+Wear balancing in the console (20 Nov, team feedback): the panel shows
+what the dispatcher decides on, the cabs in service (question 49), and
+says which cab is left out and why. Until the busiest of them has
+travelled `WEAR_MIN_FLOORS` (question 48) it shows "*n* of 200 floors"
+with an empty gauge and explains why balancing waits. The goods elevator
+shows no wear figures: it takes no hall calls (DEC-02) and is outside the
+spread (question 44), though the EC still counts its floors (N-WEAR-01).
+
 ### Filling gaps in the SRS
 
 **D-9 · We specified and built F-INT-12 and F-INT-13**
