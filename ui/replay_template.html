@@ -256,7 +256,7 @@ body.live.simple .grid { min-width: calc(90px + var(--cabs) * 54px); width: 100%
 .head .usage i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .3s; }
 .head .usage.least i { background: var(--ok); }
 .head .usage.most i { background: var(--warn); }
-.head .ut { display: block; font-size: 10.5px; line-height: 1.4; color: var(--text-3); white-space: nowrap; }
+.head .ut { display: block; min-height: 1.4em; font-size: 10.5px; line-height: 1.4; color: var(--text-3); white-space: nowrap; }
 .head .ut.least { color: var(--ok); font-weight: 600; }
 body.live.simple .cards { grid-template-columns: 1fr; }
 body.live.simple .card { cursor: pointer; }
@@ -653,7 +653,12 @@ function buildStatic() {
   html += `</div>`;
   grid.innerHTML = html;
   const layer = $("layer"), head = grid.querySelector(".head");
-  layer.style.top = head.offsetHeight + "px";
+  // The header grows once the usage labels under the numbers fill in, so
+  // the cab layer follows its real height; otherwise every cab would be
+  // drawn about one floor too high.
+  const pin = () => { layer.style.top = head.offsetHeight + "px"; };
+  pin();
+  if (window.ResizeObserver) new ResizeObserver(pin).observe(head);
   layer.style.height = floors.length * rowPx + "px";
   layer.querySelectorAll(".shaft").forEach((s) => { s.style.height = floors.length * rowPx + "px"; });
 
