@@ -189,6 +189,7 @@ class LiveSession:
     def status(self) -> Dict[str, Any]:
         """What the control panel needs that the trace does not carry."""
         ec, sim = self.system.ec, self.system.sim
+        riders = self.people.riders()
         cabs = {}
         for cab_id in self.config.ALL_CAB_IDS:
             st = sim.status(cab_id)
@@ -202,6 +203,7 @@ class LiveSession:
                 "door": st.door_state.value,
                 "doorway": st.doorway.value,
                 "load": round(st.load_kg, 1),
+                "riders": riders.get(cab_id, 0),
                 "fault": st.fault.value if st.fault else None,
                 "estop": sim.cab(cab_id).emergency_stop,
                 "invalid": [s.value for s, ok in sim.cab(cab_id).valid.items() if not ok],

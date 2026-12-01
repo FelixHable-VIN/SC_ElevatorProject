@@ -32,6 +32,11 @@ DROPPED = {"set_floor_display", "on_status_tick", "export_event_log"}
 #: Trace format version, bumped when the viewer must change with it.
 FORMAT = 2
 
+#: Weight one passenger adds to a cab. The Load Sensor reports kilograms,
+#: never a headcount, so the viewer divides by this to say "about three
+#: people" when nothing better is known. Mirrors ``ui.passengers.PERSON_KG``.
+PERSON_KG = 75.0
+
 
 def plain(value: Any) -> Any:
     """Enums, dataclasses and tuples as JSON-friendly values."""
@@ -82,6 +87,9 @@ def export_header(system: DemoSystem, key: str, title: str, covers: str,
         ],
         "cabs": list(config.ALL_CAB_IDS),
         "goods_cab": config.GOODS_CAB_ID,
+        "max_weight": config.MAXIMUM_WEIGHT,
+        "full_load": config.FULL_LOAD_THRESHOLD,
+        "person_kg": PERSON_KG,
         "start_floors": {str(k): v for k, v in sorted(system.start_floors.items())},
     }
 

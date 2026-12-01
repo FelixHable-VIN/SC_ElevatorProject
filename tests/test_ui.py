@@ -212,6 +212,19 @@ class TraceExportTest(unittest.TestCase):
         press = next(e for e in trace["entries"] if e["name"] == "on_elevator_request_button")
         self.assertEqual(press["args"][:3], [7, "UP", True])
 
+    def test_trace_carries_the_load_limit_the_viewer_must_show(self):
+        """The replay has no server, so the limit travels in the header."""
+        for trace in self.traces:
+            self.assertEqual(trace["max_weight"], 1000.0, trace["key"])
+            self.assertEqual(trace["full_load"], 800.0, trace["key"])
+            self.assertEqual(trace["person_kg"], 75.0, trace["key"])
+
+    def test_overload_scenario_reports_a_load_above_the_limit(self):
+        """The viewer can only draw an overload if the trace shows one."""
+        trace = next(t for t in self.traces if t["key"] == "overload")
+        loads = [e["args"][1] for e in trace["entries"] if e["name"] == "on_load"]
+        self.assertTrue(any(kg > trace["max_weight"] for kg in loads), loads)
+
     def test_builds_are_reproducible(self):
         """Rule 1 (simulated clock): same scenarios, byte-identical output."""
         self.assertEqual(to_json(self.traces), to_json(build()))
@@ -235,6 +248,19 @@ class ViewerPageTest(unittest.TestCase):
         text = to_json([export(system, BY_KEY["journey"])])
         self.assertNotIn("</script>", text)
         self.assertIn("</script><b>caption</b>", json.loads(text)[0]["entries"][-1]["args"][0])
+
+    def test_viewer_shows_riders_and_the_load_limit_on_every_cab(self):
+        """Demo feedback: a cab must say how many people are in it and how
+        heavy it is against MAXIMUM WEIGHT, so it does not read as a
+        personal cab."""
+        template = TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("function loadPicture(", template)
+        self.assertIn("trace.max_weight", template)
+        self.assertIn("MAXIMUM WEIGHT", template)
+        # Both cab cards — the simple one and the advanced/replay one —
+        # draw the bar; the third match is the function itself.
+        self.assertEqual(template.count("loadPicture(c,"), 3)
+        self.assertEqual(template.count(".bar}"), 2)
 
     def test_page_loads_nothing_from_the_network(self):
         template = TEMPLATE.read_text(encoding="utf-8")
@@ -453,6 +479,48 @@ class SimpleConsoleTest(unittest.TestCase):
         self.assertTrue(self.person()["ok"], self.person()["text"])
         self.assertIn("Arrived at floor 12", self.person()["text"])
         self.assertTrue(any(e["name"] == "CARD_CHECK" for e in self.console.state()["trace"]["entries"]))
+
+    def test_one_cab_carries_several_residents_at_once(self):
+        """Demo feedback: the cabs are not personal. Three residents on
+        three floors, all going up, are served by one cab, and the status
+        reports the headcount inside it while they ride."""
+        self.step(0.0, {"do": "ride", "from": 2, "to": 20, "card": True})
+        self.step(0.0, {"do": "ride", "from": 4, "to": 21, "card": True})
+        self.step(0.0, {"do": "ride", "from": 6, "to": 22, "card": True})
+        most = 0
+        shared = set()
+        def done():
+            nonlocal most
+            riders = {int(c): v["riders"] for c, v in self.status()["cabs"].items()}
+            for cab_id, n in riders.items():
+                if n > most:
+                    most = n
+                if n >= 2:
+                    shared.add(cab_id)
+            return all(p["state"] == "done" for p in self.status()["people"])
+        self.run_until(done, limit=400.0)
+        people = self.status()["people"]
+        self.assertTrue(all(p["ok"] for p in people), [p["text"] for p in people])
+        self.assertGreaterEqual(most, 2, "no cab ever held two residents at once")
+        self.assertLess(len({p["cab"] for p in people}), len(people),
+                        "every resident got a cab of their own")
+        self.assertTrue(shared)
+
+    def test_riders_are_counted_not_estimated_from_the_weight(self):
+        """The count comes from the passenger simulation. The EC itself only
+        ever sees kilograms (F-CAB-16, F-OVL-01)."""
+        self.step(0.0, {"do": "ride", "from": 7, "to": 12, "card": True})
+        self.run_until(lambda: self.person()["state"] == "riding", limit=120.0)
+        cab_id = self.person()["cab"]
+        cab = self.status()["cabs"][str(cab_id)]
+        self.assertEqual(cab["riders"], 1)
+        self.assertAlmostEqual(cab["load"], 75.0, places=1)
+        self.assertEqual(sum(c["riders"] for c in self.status()["cabs"].values()), 1)
+
+    def test_furniture_is_not_counted_as_a_rider(self):
+        self.step(0.0, {"do": "move", "from": 3, "to": 9})
+        self.step(2.0)
+        self.assertEqual(sum(c["riders"] for c in self.status()["cabs"].values()), 0)
 
     def test_uc_01_a_visitor_without_a_card_is_refused_a_private_floor(self):
         self.step(0.0, {"do": "ride", "from": 3, "to": 15, "card": False})

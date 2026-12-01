@@ -127,6 +127,23 @@ class Passengers:
     def as_list(self) -> List[dict]:
         return [p.as_dict() for p in self.people]
 
+    def riders(self) -> dict:
+        """How many people are inside each cab, by cab id.
+
+        The EC itself never knows this: the Load Sensor reports kilograms
+        and nothing else (F-CAB-16, F-OVL-01). This is the simulation
+        telling the viewer who is actually aboard, so the display can say
+        "3 people" instead of estimating from the weight. Furniture is
+        not a person and is left out.
+        """
+        counts: dict = {}
+        for person in self.people:
+            if isinstance(person, Move) or person.state != "riding":
+                continue
+            if person.cab is not None:
+                counts[person.cab] = counts.get(person.cab, 0) + 1
+        return counts
+
     def step(self) -> None:
         done = [p for p in self.people if p.done_at is not None]
         if len(done) > SHOW_DONE:
