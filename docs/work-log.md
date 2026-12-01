@@ -42,6 +42,7 @@ full suite on every push and every PR; `main` has never been red.
 | 19 Nov | — | GUI: staff reset and backup power looked dead in the advanced view. Both work as specified (building reset releases only a fire override, F-FIR-08; backup evacuation is the D-7 gap), but nothing on screen said so. The caption now gives the EC's answer, power buttons follow main lost → backup → restored, backup power has a pill | Do Dinh Phuc |
 | 19 Nov | — | GUI for wear balancing (N-WEAR, F-DSP-31/32): counters, spread and mode in the live console, each assignment explained (`ui/wear_watch.py`), uneven-wear start, replay scenario 13 | Do Dinh Phuc |
 | 17 Nov | — | GUI feedback from Minh Hien: collapsible sections, narrower shafts with the elevators beside them, goods elevator moves (UC-04), jammed door, *Fix* on each out-of-service card, errors reported instead of a dropped connection | Do Dinh Phuc |
+| 1 Dec | — | Demo feedback: riders per cab and the load limit. Every cab card now says how many people are inside it and shows its load against MAXIMUM WEIGHT as a bar (amber at FULL LOAD THRESHOLD, red above the limit). The count is exact in the live console, where the passenger simulation knows who is aboard, and divided out of the weight elsewhere — the EC itself only ever sees kilograms. `max_weight`, `full_load` and `person_kg` added to the trace header so the replay needs no server | Felix |
 
 ### State at 13 Nov (evening)
 

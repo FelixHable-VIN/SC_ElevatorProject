@@ -121,6 +121,14 @@ h1 { font-size: 20px; font-weight: 600; margin: 0; }
 .card .queue { font-family: var(--mono); font-size: 12px; margin-top: 2px; }
 .card .msg { font-size: 12px; margin-top: 4px; padding: 3px 6px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); }
 .card .msg.bad { background: var(--bad-bg); color: var(--bad); }
+.card .loadrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 4px; }
+.card .loadbar { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+.card .loadbar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.card .loadbar.full i { background: var(--warn); }
+.card .loadbar.over i { background: var(--bad); }
+.card .loadnum { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.card .loadnum.full { color: var(--warn); }
+.card .loadnum.over { color: var(--bad); font-weight: 600; }
 .pill { font-size: 11px; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--line-strong); color: var(--text-2); white-space: nowrap; }
 .pill.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
 .pill.bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
@@ -706,6 +714,37 @@ function renderLog(force) {
 
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch])); }
 
+// ------------------------------------------------- who is in a cab, and how heavy
+// The EC never knows a headcount. Its only input is the Load Sensor, in
+// kilograms (F-CAB-16 for the move prerequisite, F-OVL-01 for the limit),
+// which is why one cab can carry several residents without the controller
+// caring how many. In the live console the passenger simulation does know
+// who is aboard, so the count is exact there and marked "about" wherever
+// it has to be divided out of the weight.
+function loadPicture(c, kg, cs) {
+  const limit = trace.max_weight || 1000;
+  const full = trace.full_load || limit * 0.8;
+  const per = trace.person_kg || 75;
+  const exact = cs && typeof cs.riders === "number";
+  const n = exact ? cs.riders : Math.round(kg / per);
+  const furniture = c === trace.goods_cab && !exact && kg >= 200;
+  const who = furniture ? "furniture"
+    : n === 0 ? "empty"
+    : (exact ? "" : "about ") + (n === 1 ? "1 person" : n + " people");
+  const over = kg > limit, heavy = !over && kg >= full;
+  const cls = over ? " over" : heavy ? " full" : "";
+  const pct = limit > 0 ? Math.max(0, Math.min(100, 100 * kg / limit)) : 0;
+  const num = Math.round(kg).toLocaleString("en") + " / " + Math.round(limit).toLocaleString("en") + " kg";
+  const tip = "Load Sensor " + Math.round(kg) + " kg of MAXIMUM WEIGHT " + Math.round(limit)
+    + " kg" + (over ? " — OVERLOAD, the cab will not move (F-OVL-01, F-CAB-16)"
+      : heavy ? " — at or above FULL LOAD THRESHOLD, the dispatcher stops assigning new calls to it (F-DSP-05)"
+      : "");
+  return {
+    who, n, over,
+    bar: `<div class="loadrow"><div class="loadbar${cls}" title="${escapeHtml(tip)}"><i style="width:${pct.toFixed(1)}%"></i></div><span class="loadnum${cls}">${num}</span></div>`
+  };
+}
+
 function render() {
   const s = stateAt(t);
   const rowPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
@@ -760,22 +799,25 @@ function render() {
     if (cs && cs.doorway === "OBSTRUCTED") extra.push(`<span style="color:var(--warn)">doorway blocked</span>`);
     if (cs && cs.invalid.length) extra.push(`<span style="color:var(--bad)">${cs.invalid.join(", ").toLowerCase()} invalid</span>`);
     if (LIVE && live.simple && cs) {
-      const people = Math.round(cs.load / 75);
+      const lp = loadPicture(c, cs.load, cs);
       const going = [...s.lamps[c]].sort((x, y) => x - y).map(fl).join(", ");
       const where = cs.floor === null ? "?" : fl(cs.floor);
       const doing = out ? outReason(cs, st) : moving ? `moving${going ? " to " + going : ""}` : doorWord === "closed" ? "waiting" : `doors ${doorWord}`;
-      const inside = c === trace.goods_cab && cs.load >= 200 ? "furniture" : people === 1 ? "1 person" : people + " people";
+      const inside = lp.who;
       const blocked = cs.doorway === "OBSTRUCTED" ? ` · <span style="color:var(--warn)">doorway blocked</span>` : "";
       const fix = out && troubleAt(cs) ? `<button class="fixit" data-fix="${c}">🔧 Fix elevator ${c}</button>` : "";
       cards.push([c, `<div class="top"><span class="name">elevator ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
         <div class="disp">floor ${escapeHtml(where)}</div>
         <div class="meta">${out ? `<span style="color:var(--bad)">${escapeHtml(doing)}</span>` : doing} · ${inside}${blocked}</div>
+        ${lp.bar}
         ${c === trace.goods_cab ? "" : `<div class="wear">⚖ ${st.wear ? st.wear.floors[c].toLocaleString("en") : 0} floors travelled${leastUsed(st.wear, c) ? ` · <b style="color:var(--ok)">least used</b>` : ""}</div>`}${msg}${fix}`]);
       continue;
     }
+    const adv = loadPicture(c, cs ? cs.load : s.load[c], cs);
     cards.push([c, `<div class="top"><span class="name">cab ${c}${c === trace.goods_cab ? " · goods" : ""}${modePill}</span>${status}</div>
       <div class="disp">${escapeHtml(s.display[c] || "—")}</div>
-      <div class="meta">doors ${doorWord} · ${Math.round(cs ? cs.load : s.load[c])} kg${extra.length ? " · " + extra.join(" · ") : ""}</div>
+      <div class="meta">doors ${doorWord} · ${adv.who}${adv.over ? ` · <span style="color:var(--bad)">OVERLOAD</span>` : ""}${extra.length ? " · " + extra.join(" · ") : ""}</div>
+      ${adv.bar}
       <div class="queue">queue: ${queue}</div>${msg}`]);
   }
   for (const [c, html] of cards) {
